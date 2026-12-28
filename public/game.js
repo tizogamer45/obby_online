@@ -174,8 +174,62 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
 }
 
 
+/* ══════════════════ INSTALAR COMO APP ══════════════════ */
+const esSeguro = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+if ('serviceWorker' in navigator && esSeguro) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { });
+}
+
+let installEvt = null;
+const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const yaInstalada = () =>
+  matchMedia('(display-mode: standalone)').matches ||
+  matchMedia('(display-mode: fullscreen)').matches ||
+  navigator.standalone === true;
+
+function mostrarBotonInstalar() {
+  const btn = $('installBtn');
+  if (!btn) return;
+  if (yaInstalada()) { btn.style.display = 'none'; return; }
+  if (!isTouch) { btn.style.display = 'none'; return; }   // en compu no tiene sentido
+  btn.style.display = 'block';
+}
+
+addEventListener('beforeinstallprompt', e => {           // Chrome / Android
+  e.preventDefault();
+  installEvt = e;
+  const btn = $('installBtn');
+  if (btn) { btn.textContent = '📲 INSTALAR EN EL CELU'; btn.style.display = 'block'; }
+});
+addEventListener('appinstalled', () => {
+  const btn = $('installBtn'); if (btn) btn.style.display = 'none';
+  const hi = $('installHint'); if (hi) hi.style.display = 'none';
+});
+
+setTimeout(() => {
+  mostrarBotonInstalar();
+  const btn = $('installBtn'), hint = $('installHint');
+  if (!btn) return;
+  btn.onclick = async () => {
+    if (installEvt) {
+      installEvt.prompt();
+      const r = await installEvt.userChoice.catch(() => ({}));
+      if (r && r.outcome === 'accepted') { btn.style.display = 'none'; if (hint) hint.style.display = 'none'; }
+      installEvt = null;
+      return;
+    }
+    // sin prompt nativo → instrucciones según el sistema
+    if (hint) {
+      hint.style.display = 'block';
+      hint.innerHTML = esIOS
+        ? 'En <b style="color:#e6edff">iPhone</b>: tocá el botón <b style="color:#e6edff">Compartir</b> (el cuadradito con la flecha, abajo) y elegí <b style="color:#e6edff">“Agregar a pantalla de inicio”</b>.'
+        : 'En <b style="color:#e6edff">Android</b>: abrí el menú <b style="color:#e6edff">⋮</b> del navegador y tocá <b style="color:#e6edff">“Instalar app”</b> o <b style="color:#e6edff">“Agregar a pantalla de inicio”</b>.';
+    }
+  };
+}, 600);
+
 /* ══════════════════ PANTALLA COMPLETA ══════════════════ */
-function pantallaCompleta() {
+function pantallaCompleta(conGiro) {
   const el = document.documentElement;
   if (document.fullscreenElement || document.webkitFullscreenElement) return;
   const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
@@ -183,13 +237,14 @@ function pantallaCompleta() {
   try {
     const p = req.call(el, { navigationUI: 'hide' });
     if (p && p.then) p.then(() => {
-      if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { });
+      if (conGiro && screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => { });
+      }
     }).catch(() => { });
   } catch (e) { /* sin permiso */ }
 }
-// el navegador exige un gesto del usuario: aprovechamos el primero
-document.addEventListener('pointerdown', () => pantallaCompleta(), { once: true });
-window.addEventListener('keydown', function once() { pantallaCompleta(); window.removeEventListener('keydown', once); });
+// OJO: la pantalla completa se pide RECIÉN al entrar a la sala (beginPlay),
+// nunca en el menú ni en la pantalla de contraseña.
 
 /* ══════════════════ RED ══════════════════ */
 let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFails = 0;
@@ -1320,7 +1375,7 @@ function beginPlay() {
   onResize();
   setTimeout(onResize, 120);
   setTimeout(onResize, 400);
-  pantallaCompleta();          // y pantalla completa, sin barra
+  pantallaCompleta(true);      // y pantalla completa, sin barra (solo acá)
   P.name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
   P.color = P.color || myColor();
   if (!avatar) { avatar = makeAvatar(P.color, P.name); scene.add(avatar.group); }
