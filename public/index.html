@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#05070f">
+<meta name="theme-color" content="#0a1226">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Obby">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <title>OBBY ONLINE · Parkour con amigos</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1226'/%3E%3Crect x='6' y='18' width='9' height='7' rx='1.6' fill='%2367e8f9'/%3E%3Crect x='18' y='9' width='9' height='7' rx='1.6' fill='%23a78bfa'/%3E%3C/svg%3E">
 <style>
@@ -20,13 +20,16 @@
   /* ───── ORIENTACIÓN FORZADA ───── */
   #app{position:fixed;top:0;left:0;width:100%;height:100%;overflow:hidden;background:#05070f}
   @media (orientation:portrait) and (pointer:coarse){
-    #app{
+    #app.playing{
       top:50%;left:50%;
       width:100vh;height:100vw;
       transform:translate(-50%,-50%) rotate(90deg);
       transform-origin:center center;
     }
   }
+  .card.player #joinBlock .row{flex-direction:column;align-items:stretch;gap:4px}
+  .card.player #joinBlock #join{width:100%!important;margin-top:10px}
+  .card.player #joinBlock #roomKeyWrap{margin-top:12px}
   canvas{display:block;position:fixed;inset:0}
 
   /* ───── MENÚ ───── */
@@ -218,6 +221,21 @@
     .keys{font-size:10px}
   }
   @media (max-height:520px){
+    #menu{align-items:flex-start;padding:10px}
+    .card{padding:13px 16px;border-radius:18px;margin:auto}
+    #menuLogo{display:none}
+    .logo{display:none}
+    h1{font-size:24px;margin:2px 0 3px}
+    .sub{font-size:10.5px;margin-bottom:9px}
+    label{font-size:10px;margin-bottom:5px}
+    input{padding:9px 12px;font-size:14px;border-radius:10px}
+    .btn{padding:11px;font-size:14px;border-radius:10px}
+    .gap{height:8px}
+    .or{font-size:9px;margin:7px 0}
+    .keys{display:none}
+    #joinBlock #codeLabel{font-size:9px;margin-bottom:4px}
+    #roomKeyHint{display:none}
+    .card.player #joinBlock #join{margin-top:7px}
     #roomBox{top:10px;left:10px;padding:6px 9px;gap:8px;border-radius:11px}
     #roomBox .lbl{font-size:7.5px;letter-spacing:.12em}
     #code{font-size:16px}
@@ -262,6 +280,7 @@
 <!-- MENÚ -->
 <div id="menu">
   <div class="card">
+    <img id="menuLogo" src="/logo-menu.png" alt="" style="width:74px;height:74px;border-radius:20px;display:block;margin:0 auto 12px;box-shadow:0 12px 30px rgba(0,0,0,.55)">
     <div class="logo">PARKOUR MULTIJUGADOR</div>
     <h1>OBBY ONLINE</h1>
     <p class="sub">Saltá, esquivá y llegá a la meta antes que tus amigos.</p>
@@ -276,22 +295,27 @@
     <input id="name" maxlength="12" placeholder="Ej: Nico" autocomplete="off">
     <div class="gap"></div>
 
-    <label>Clave de la sala <span style="text-transform:none;letter-spacing:0;color:#4d5c7c">(opcional)</span></label>
-    <input id="roomKey" maxlength="20" placeholder="vacío = sin clave" autocomplete="off">
-    <div id="roomKeyHint" style="font-size:10.5px;color:#5c6d92;font-weight:700;margin:6px 0 0 3px">
-      Al crear la sala, la definís vos. Al entrar, es la que te pasaron.
+    <div id="roomKeyWrap">
+      <label id="roomKeyLabel">Clave de la sala <span id="roomKeyOpt" style="text-transform:none;letter-spacing:0;color:#4d5c7c">(opcional)</span></label>
+      <input id="roomKey" maxlength="20" placeholder="vacío = sin clave" autocomplete="off">
+      <div id="roomKeyHint" style="font-size:10.5px;color:#5c6d92;font-weight:700;margin:6px 0 0 3px">
+        Al crear la sala, la definís vos.
+      </div>
     </div>
     <div class="gap"></div>
-    <button class="btn" id="create">CREAR SALA</button>
+    <button class="btn" id="create" style="display:none">CREAR SALA</button>
     <div id="hostBadge" style="display:none;text-align:center;font-size:11px;font-weight:800;color:#fcd34d;letter-spacing:1px;margin:-4px 0 10px">👑 LINK DEL ANFITRIÓN — podés crear salas</div>
     <div id="joinOnlyHint" style="display:none;text-align:center;font-size:12px;font-weight:700;color:#8ea2c8;line-height:1.6;margin:2px 0 10px">
       Para entrar necesitás el <b style="color:#e6edff">link de la sala</b><br>o el <b style="color:#e6edff">código de 4 letras</b> que te pasaron.
     </div>
 
     <div id="joinBlock">
-      <div class="or">O ENTRÁ CON UN CÓDIGO</div>
+      <div class="or" id="orLabel">O ENTRÁ CON UN CÓDIGO</div>
       <div class="row">
-        <input id="joinCode" maxlength="4" placeholder="ABCD" autocomplete="off">
+        <div style="flex:1;min-width:0">
+          <div id="codeLabel" style="display:none;font-size:10px;letter-spacing:.14em;color:#7f90b5;font-weight:800;margin:0 0 6px 3px">CÓDIGO DE LA SALA</div>
+          <input id="joinCode" maxlength="4" placeholder="ABCD" autocomplete="off">
+        </div>
         <button class="btn ghost" id="join" style="width:135px">ENTRAR</button>
       </div>
     </div>
@@ -393,6 +417,6 @@
 <script type="importmap">
 { "imports": { "three": "/vendor/three.module.js" } }
 </script>
-<script type="module" src="/game.js?v=4"></script>
+<script type="module" src="/game.js?v=6"></script>
 </body>
 </html>
