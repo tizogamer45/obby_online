@@ -2,6 +2,7 @@
  *
  * Control de acceso:
  *   ACCESS_CODE   → si está seteada (variable de entorno), hace falta esa clave para entrar.
+ *   HOST_KEY      → si está seteada, solo el link con ?h=HOST_KEY puede crear salas.
  *                   Si está vacía, el juego queda abierto para cualquiera.
  *   Aprobación    → el primero que entra a una sala es el ANFITRIÓN y tiene que aceptar
  *                   a cada jugador nuevo antes de que entre a jugar.
@@ -14,6 +15,10 @@ const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const ACCESS_CODE = String(process.env.ACCESS_CODE || '').trim();
+// HOST_KEY → la clave secreta del link del anfitrión. Si está puesta, SOLO quien
+// entra con ?h=HOST_KEY puede CREAR salas. Los demás solo pueden entrar a una sala.
+const HOST_KEY = String(process.env.HOST_KEY || '').trim().toUpperCase();
+const hostOk = k => !HOST_KEY || String(k || '').trim().toUpperCase() === HOST_KEY;
 const MAX_PLAYERS = 16;
 
 const app = express();
@@ -151,7 +156,11 @@ function reassignHost(room) {
 /* ───────── HTTP ───────── */
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size, locked: !!ACCESS_CODE }));
 
-app.get('/api/config', (_, res) => res.json({ keyRequired: !!ACCESS_CODE }));
+app.get('/api/config', (req, res) => res.json({
+    keyRequired: !!ACCESS_CODE,
+    hostRequired: !!HOST_KEY,
+    isHost: hostOk(req.query.h),
+  }));
 
 app.get('/api/state/:code', (req, res) => {
   const room = rooms.get(String(req.params.code || '').toUpperCase());
@@ -164,6 +173,13 @@ app.post('/api/join', (req, res) => {
 
   const name = cleanName(b.name);
   let code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  const creating = !code || !rooms.has(code);
+  if (creating && !hostOk(b.host)) {
+    const msg = code
+      ? 'Esa sala no existe. Revisá el código o pedí el link de nuevo.'
+      : 'Solo el anfitrión puede crear salas. Pedile el link a tu amigo.';
+    return res.json({ err: msg });
+  }
   if (!code) code = newCode();
   const room = getRoom(code, true);
   if (room.players.size >= MAX_PLAYERS) return res.json({ err: 'La sala está llena (16 jugadores)' });
@@ -281,7 +297,14 @@ wss.on('connection', ws => {
       }
       const name = cleanName(m.name);
       let code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-      const creating = !code;
+      const creating = !code || !rooms.has(code);
+      if (creating && !hostOk(m.host)) {
+        const msg = code
+          ? 'Esa sala no existe. Revisá el código o pedí el link de nuevo.'
+          : 'Solo el anfitrión puede crear salas. Pedile el link a tu amigo.';
+        ws.send(JSON.stringify({ t: 'err', msg }));
+        return;
+      }
       if (!code) code = newCode();
       const room = getRoom(code, true);
       if (room.players.size >= MAX_PLAYERS) {
@@ -426,8 +449,9 @@ function start() {
   const port = process.env.PORT || PORT;
   server.listen(port, '0.0.0.0', () => {
     console.log(`OBBY ONLINE escuchando en http://0.0.0.0:${port}`);
-    if (ACCESS_CODE) console.log('🔒 Clave de acceso activada (ACCESS_CODE)');
-    else console.log('⚠️  Sin ACCESS_CODE: el juego es público. Seteá ACCESS_CODE para ponerle clave.');
+    if (ACCESS_CODE) console.log('🔒 Clave de acceso global activada (ACCESS_CODE)');
+    if (HOST_KEY) console.log('👑 Modo anfitrión: solo el link con ?h=TU_CLAVE puede crear salas.');
+    else console.log('⚠️  Sin HOST_KEY: cualquiera con el link puede crear salas.');
   });
   return server;
 }

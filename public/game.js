@@ -175,6 +175,7 @@ let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFa
 let myHost = false, accessKey = '', roomKeyValue = '', played = false, kicked = false;
 const approvals = new Map();   // jugadores esperando que el anfitrión los acepte
 const qs = new URLSearchParams(location.search);
+let hostToken = (qs.get('h') || '').trim(), canCreate = true;
 
 // aplica una lista completa de jugadores (modo HTTP)
 function applyPlayers(list) {
@@ -249,10 +250,14 @@ function tryWS(name, code, key, roomKey) {
       try { socket.close(); } catch (e) { }
       reject(new Error('ws timeout'));
     }, 4000);
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key, roomKey }));
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key, roomKey, host: hostToken }));
     socket.onmessage = ev => {
       const m = JSON.parse(ev.data);
-      if (m.t === 'err') { settled = true; clearTimeout(timer); try { socket.close(); } catch (e) { } return reject(new Error(m.msg)); }
+      if (m.t === 'err') {
+        settled = true; clearTimeout(timer); try { socket.close(); } catch (e) { }
+        const err = new Error(m.msg || 'El servidor rechazó la entrada'); err.fromServer = true;
+        return reject(err);
+      }
       if (m.t !== 'joined') return;
       settled = true; clearTimeout(timer);
       ws = socket; mode = 'ws'; myId = m.id; roomCode = m.code;
@@ -271,10 +276,10 @@ function tryWS(name, code, key, roomKey) {
 async function joinHttp(name, code, key, roomKey) {
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name, code, key, roomKey }),
+    body: JSON.stringify({ name, code, key, roomKey, host: hostToken }),
   });
   const m = await r.json();
-  if (m.err) throw new Error(m.err);
+  if (m.err) { const e = new Error(m.err); e.fromServer = true; throw e; }
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
   myHost = !!m.host;
   document.getElementById('code').textContent = roomCode + (m.hasKey ? ' 🔒' : '');
@@ -340,12 +345,13 @@ async function connect(name, code, key, roomKey, onOk, onErr) {
     const r = await tryWS(name, code, key, roomKey);
     onOk(r);
   } catch (wsErr) {
-    if (/clave/i.test(wsErr.message || '')) return onErr(wsErr.message);
+    if (wsErr.fromServer) return onErr(wsErr.message);
     // el proxy puede bloquear WebSocket → probamos HTTP
     try {
       const r = await joinHttp(name, code, key, roomKey);
       onOk(r);
     } catch (e) {
+      if (e.fromServer) return onErr(e.message);
       onErr(e.message && e.message.length < 60 && !/ws/.test(e.message) ? e.message : 'No se pudo conectar');
     }
   }
@@ -1114,9 +1120,19 @@ try {
 } catch (e) { nameInput.value = qs.get('n') || ''; }
 codeInput.value = (qs.get('sala') || '').toUpperCase();
 
-// ¿este servidor pide clave de acceso?
-fetch('/api/config').then(r => r.json()).then(c => {
+/* ── ¿quién soy: anfitrión con link propio, o jugador que solo entra? ── */
+if (hostToken) localStorage.setItem('obby_host', hostToken);
+else hostToken = localStorage.getItem('obby_host') || '';
+
+fetch('/api/config?h=' + encodeURIComponent(hostToken)).then(r => r.json()).then(c => {
   if (c && c.keyRequired) $('keyWrap').style.display = 'block';
+  canCreate = c.hostRequired ? !!c.isHost : true;
+  if (c.hostRequired && !c.isHost) {
+    const btn = $('create'); if (btn) btn.style.display = 'none';
+    const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'block';
+    const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La clave de la sala te la pasa el anfitrión.';
+  }
+  if (canCreate && c.hostRequired) { const b = $('hostBadge'); if (b) b.style.display = 'inline-block'; }
 }).catch(() => { });
 
 function myColor() {

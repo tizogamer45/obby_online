@@ -89,6 +89,23 @@ Cuando creás una sala, podés escribir una **clave** en el campo "Clave de la s
 
 Si dejás el campo vacío, la sala queda sin clave (igual protegida por la aprobación del anfitrión).
 
+**1a. Dos links: uno tuyo y uno para los pibes (HOST_KEY)**
+
+Seteando `HOST_KEY` en el servidor se separan dos direcciones:
+
+| Link | Quién | Qué puede hacer |
+|---|---|---|
+| `https://tu-app.onrender.com/?h=TU_CLAVE` | **Vos** (anfitrión) | Crear salas, aceptar jugadores |
+| `https://tu-app.onrender.com` | **Los pibes** | Solo entrar a una sala con el link o el código |
+
+- Sin el `?h=TU_CLAVE` **nadie puede crear salas** (el servidor lo rechaza, no es solo que el botón esté oculto).
+- La clave queda guardada en el navegador: al anfitrión le alcanza con abrir el link una vez.
+- Si `HOST_KEY` está vacía, todos pueden crear salas (modo abierto).
+
+```bash
+HOST_KEY=tuclave node server.js
+```
+
 **1b. Clave de acceso global (opcional, para todo el juego)**
 Capa extra para cerrar el juego entero. Se activa con la variable de entorno `ACCESS_CODE`:
 

@@ -245,11 +245,15 @@
 
     <label>Clave de la sala <span style="text-transform:none;letter-spacing:0;color:#4d5c7c">(opcional)</span></label>
     <input id="roomKey" maxlength="20" placeholder="vacío = sin clave" autocomplete="off">
-    <div style="font-size:10.5px;color:#5c6d92;font-weight:700;margin:6px 0 0 3px">
+    <div id="roomKeyHint" style="font-size:10.5px;color:#5c6d92;font-weight:700;margin:6px 0 0 3px">
       Al crear la sala, la definís vos. Al entrar, es la que te pasaron.
     </div>
     <div class="gap"></div>
     <button class="btn" id="create">CREAR SALA</button>
+    <div id="hostBadge" style="display:none;text-align:center;font-size:11px;font-weight:800;color:#fcd34d;letter-spacing:1px;margin:-4px 0 10px">👑 LINK DEL ANFITRIÓN — podés crear salas</div>
+    <div id="joinOnlyHint" style="display:none;text-align:center;font-size:12px;font-weight:700;color:#8ea2c8;line-height:1.6;margin:2px 0 10px">
+      Para entrar necesitás el <b style="color:#e6edff">link de la sala</b><br>o el <b style="color:#e6edff">código de 4 letras</b> que te pasaron.
+    </div>
 
     <div class="or">O ENTRÁ CON UN CÓDIGO</div>
     <div class="row">
