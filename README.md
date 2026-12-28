@@ -79,8 +79,18 @@ Hay 5 checkpoints repartidos. Todo el juego es determinístico (misma semilla = 
 
 Hay dos candados, y se pueden usar juntos:
 
-**1. Clave de acceso (opcional, para todo el juego)**
-Se activa con la variable de entorno `ACCESS_CODE`:
+**1. Clave de la sala (la principal, se define adentro del juego)**
+Cuando creás una sala, podés escribir una **clave** en el campo "Clave de la sala". Si la ponés:
+
+- Solo entra quien la sepa (si alguien pone otra, el servidor lo rechaza).
+- Es **solo tuya**: la definís vos al crear la sala, no está escrita en ningún archivo del juego.
+- Cada sala puede tener su propia clave, y podés cambiarla creando una sala nueva.
+- En la barra de arriba te aparece el código con un candado 🔒 para que te acuerdes.
+
+Si dejás el campo vacío, la sala queda sin clave (igual protegida por la aprobación del anfitrión).
+
+**1b. Clave de acceso global (opcional, para todo el juego)**
+Capa extra para cerrar el juego entero. Se activa con la variable de entorno `ACCESS_CODE`:
 
 ```bash
 ACCESS_CODE=tuclave node server.js

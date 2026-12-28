@@ -40,7 +40,7 @@ function newCode() {
 function getRoom(code, create = false) {
   if (rooms.has(code)) return rooms.get(code);
   if (!create) return null;
-  const room = { players: new Map(), hostId: null, signals: new Map(), createdAt: Date.now() };
+  const room = { players: new Map(), hostId: null, signals: new Map(), key: '', createdAt: Date.now() };
   rooms.set(code, room);
   return room;
 }
@@ -169,6 +169,10 @@ app.post('/api/join', (req, res) => {
   if (room.players.size >= MAX_PLAYERS) return res.json({ err: 'La sala está llena (16 jugadores)' });
 
   const isFirst = room.players.size === 0;
+  const roomKey = String(b.roomKey || '').trim().toUpperCase().slice(0, 20);
+  if (!isFirst && room.key && roomKey !== room.key) return res.json({ err: 'Clave de la sala incorrecta' });
+  if (isFirst) room.key = roomKey;
+
   const player = {
     id: crypto.randomBytes(4).toString('hex'),
     name, color: pickColor(room), ws: null,
@@ -190,6 +194,7 @@ app.post('/api/join', (req, res) => {
     id: player.id, code, color: player.color,
     pending: !player.approved,
     host: player.approved,
+    hasKey: !!room.key,
     players: player.approved ? snapshot(room) : [],
   });
 });
@@ -285,6 +290,13 @@ wss.on('connection', ws => {
       }
 
       const isFirst = room.players.size === 0;
+      const roomKey = String(m.roomKey || '').trim().toUpperCase().slice(0, 20);
+      if (!isFirst && room.key && roomKey !== room.key) {
+        ws.send(JSON.stringify({ t: 'err', msg: 'Clave de la sala incorrecta' }));
+        return;
+      }
+      if (isFirst) room.key = roomKey;   // el anfitrión define la clave al crear
+
       const player = {
         id: crypto.randomBytes(4).toString('hex'),
         name, color: pickColor(room), ws,
@@ -299,12 +311,13 @@ wss.on('connection', ws => {
         t: 'joined', id: player.id, code, color: player.color,
         pending: !player.approved,
         host: player.approved,
+        hasKey: !!room.key,
         players: player.approved ? snapshot(room) : [],
       }));
 
       if (player.approved) {
         broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0, voice: false } }, player.id);
-        console.log(`[${code}] + ${name} (anfitrión, ${room.players.size} en sala)${creating ? ' [sala nueva]' : ''}`);
+        console.log(`[${code}] + ${name} (anfitrión, ${room.players.size} en sala)${creating ? ' [sala nueva]' : ''}${room.key ? ' 🔒' : ''}`);
       } else {
         if (room.hostId) sendTo(room, room.hostId, { t: 'pending', p: { id: player.id, name, color: player.color } });
         console.log(`[${code}] … ${name} esperando aprobación`);

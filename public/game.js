@@ -172,7 +172,7 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
 
 /* ══════════════════ RED ══════════════════ */
 let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFails = 0;
-let myHost = false, accessKey = '', played = false, kicked = false;
+let myHost = false, accessKey = '', roomKeyValue = '', played = false, kicked = false;
 const approvals = new Map();   // jugadores esperando que el anfitrión los acepte
 const qs = new URLSearchParams(location.search);
 
@@ -237,7 +237,7 @@ function wireWs(socket) {
 }
 
 // intenta WebSocket; si el proxy lo bloquea, usa HTTP
-function tryWS(name, code, key) {
+function tryWS(name, code, key, roomKey) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -249,7 +249,7 @@ function tryWS(name, code, key) {
       try { socket.close(); } catch (e) { }
       reject(new Error('ws timeout'));
     }, 4000);
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key }));
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key, roomKey }));
     socket.onmessage = ev => {
       const m = JSON.parse(ev.data);
       if (m.t === 'err') { settled = true; clearTimeout(timer); try { socket.close(); } catch (e) { } return reject(new Error(m.msg)); }
@@ -258,6 +258,7 @@ function tryWS(name, code, key) {
       ws = socket; mode = 'ws'; myId = m.id; roomCode = m.code;
       document.getElementById('code').textContent = roomCode;
       myHost = !!m.host; P.color = m.color || P.color;
+      if (m.hasKey) $('code').textContent = roomCode + ' 🔒';
       for (const pl of m.players) addRemote(pl);
       wireWs(socket);
       resolve({ pending: !!m.pending });
@@ -267,16 +268,16 @@ function tryWS(name, code, key) {
   });
 }
 
-async function joinHttp(name, code, key) {
+async function joinHttp(name, code, key, roomKey) {
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name, code, key }),
+    body: JSON.stringify({ name, code, key, roomKey }),
   });
   const m = await r.json();
   if (m.err) throw new Error(m.err);
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
   myHost = !!m.host;
-  document.getElementById('code').textContent = roomCode;
+  document.getElementById('code').textContent = roomCode + (m.hasKey ? ' 🔒' : '');
   applyPlayers(m.players || []);
   startPolling();
   return { pending: !!m.pending };
@@ -325,24 +326,24 @@ async function fallbackHttp() {
   if (mode === 'http') return;
   mode = 'http';
   for (const id of [...remotes.keys()]) removeRemote(id);
-  try { await joinHttp(P.name || 'Jugador', roomCode || '', accessKey); }
+  try { await joinHttp(P.name || 'Jugador', roomCode || '', accessKey, roomKeyValue); }
   catch (e) { toast('No se pudo reconectar'); }
 }
 
-async function connect(name, code, key, onOk, onErr) {
+async function connect(name, code, key, roomKey, onOk, onErr) {
   if (qs.get('http') === '1') {          // forzar transporte HTTP (útil si un proxy bloquea WS)
-    try { const r = await joinHttp(name, code, key); onOk(r); }
+    try { const r = await joinHttp(name, code, key, roomKey); onOk(r); }
     catch (e) { onErr(e.message || 'No se pudo conectar'); }
     return;
   }
   try {
-    const r = await tryWS(name, code, key);
+    const r = await tryWS(name, code, key, roomKey);
     onOk(r);
   } catch (wsErr) {
     if (/clave/i.test(wsErr.message || '')) return onErr(wsErr.message);
     // el proxy puede bloquear WebSocket → probamos HTTP
     try {
-      const r = await joinHttp(name, code, key);
+      const r = await joinHttp(name, code, key, roomKey);
       onOk(r);
     } catch (e) {
       onErr(e.message && e.message.length < 60 && !/ws/.test(e.message) ? e.message : 'No se pudo conectar');
@@ -1104,10 +1105,12 @@ function initTouch() {
 const nameInput = $('name');
 const codeInput = $('joinCode');
 const keyInput = $('key');
+const roomKeyInput = $('roomKey');
 
 try {
   nameInput.value = qs.get('n') || localStorage.getItem('obby_name') || '';
   keyInput.value = localStorage.getItem('obby_key') || '';
+  roomKeyInput.value = localStorage.getItem('obby_roomkey') || '';
 } catch (e) { nameInput.value = qs.get('n') || ''; }
 codeInput.value = (qs.get('sala') || '').toUpperCase();
 
@@ -1223,15 +1226,17 @@ function startGame(withCode) {
   const name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
   P.name = name;
   accessKey = (keyInput.value || '').trim();
+  roomKeyValue = (roomKeyInput.value || '').trim();
   try {
     localStorage.setItem('obby_name', name);
     localStorage.setItem('obby_key', accessKey);
+    localStorage.setItem('obby_roomkey', roomKeyValue);
   } catch (e) { }
 
   $('err').textContent = '';
   $('create').disabled = true; $('join').disabled = true;
 
-  connect(name, withCode ? withCode : '', accessKey, res => {
+  connect(name, withCode ? withCode : '', accessKey, roomKeyValue, res => {
     if (res && res.pending) showWaiting();
     else beginPlay();
   }, msg => {
