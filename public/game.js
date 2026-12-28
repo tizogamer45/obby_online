@@ -11,14 +11,17 @@ const PH = { hx: 0.42, hy: 0.9, hz: 0.42 };   // half extents del jugador
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
+const appEl = document.getElementById('app');
+const viewW = () => (appEl ? appEl.clientWidth : innerWidth) || innerWidth;
+const viewH = () => (appEl ? appEl.clientHeight : innerHeight) || innerHeight;
+renderer.setSize(viewW(), viewH());
 
 const SKY = 0x0a1226;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 60, 260);
 
-const aspect0 = innerWidth / innerHeight;
+const aspect0 = viewW() / viewH();
 const camera = new THREE.PerspectiveCamera(aspect0 < 1 ? 78 : 64, aspect0, 0.1, 700);
 
 scene.add(new THREE.HemisphereLight(0xa8c8ff, 0x1a2340, 1.15));
@@ -1152,7 +1155,11 @@ function aplicarConfig(c) {
     const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'block';
     const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La clave de la sala te la pasa el anfitrión.';
   }
-  if (canCreate && c.hostRequired) { const b = $('hostBadge'); if (b) b.style.display = 'inline-block'; }
+  if (canCreate && c.hostRequired) {
+    const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
+    const jb = $('joinBlock'); if (jb) jb.style.display = 'none';   // el anfitrión crea, no entra con código
+    const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La definís vos al crear la sala.';
+  }
   return c;
 }
 const pedirConfig = () => fetch('/api/config?h=' + encodeURIComponent(hostToken) + '&p=' + encodeURIComponent(adminPass))
@@ -1164,13 +1171,24 @@ function desbloquearAnfitrion() {
   const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'none';
   const rh = $('roomKeyHint'); if (rh) rh.textContent = 'Al crear la sala, la definís vos. Al entrar, es la que te pasaron.';
   const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
+  const jb = $('joinBlock'); if (jb) jb.style.display = 'none';
   canCreate = true;
 }
 
-pedirConfig().then(c => {
+function cargarConfig(intento) {
+  return pedirConfig().then(c => {
+    usarConfig(c);
+  }).catch(() => {
+    if (intento < 2) return setTimeout(() => cargarConfig(intento + 1), 900);
+    // no pudimos saber quién soy: por las dudas, sin botón de crear
+    const btn = $('create'); if (btn) btn.style.display = 'none';
+  });
+}
+
+function usarConfig(c) {
   aplicarConfig(c);
   // el link del anfitrión tiene contraseña → pedirla antes de dejar crear salas
-  if (c.hostRequired && c.passRequired && !c.isHost) {
+  if (hostToken && c.hostRequired && c.passRequired && !c.isHost) {
     const gate = $('adminGate');
     gate.style.display = 'flex';
     $('gateErr').textContent = adminPass ? 'Contraseña incorrecta' : '';
@@ -1192,7 +1210,8 @@ pedirConfig().then(c => {
     $('gatePass').onkeydown = e => { if (e.key === 'Enter') go(); };
     setTimeout(() => $('gatePass').focus(), 300);
   }
-}).catch(() => { });
+}
+cargarConfig(0);
 
 function myColor() {
   const palette = [0x67e8f9, 0xa78bfa, 0xfda4af, 0xfcd34d, 0x86efac, 0xfb923c, 0x60a5fa, 0xf472b6];
@@ -1350,15 +1369,17 @@ $('copy').onclick = async () => {
 $('again').onclick = () => { location.href = location.pathname; };
 
 function onResize() {
-  const a = innerWidth / innerHeight;
+  const a = viewW() / viewH();
   camera.aspect = a;
   camera.fov = a < 1 ? 78 : 64;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
+  renderer.setSize(viewW(), viewH());
   camDist = a < 1 ? 12.5 : 10.5;
 }
 addEventListener('resize', onResize);
-if (innerWidth / innerHeight < 1) camDist = 12.5;
+addEventListener('orientationchange', () => setTimeout(onResize, 220));
+if (window.visualViewport) visualViewport.addEventListener('resize', () => onResize());
+if (viewW() / viewH() < 1) camDist = 12.5;
 
 // hook de depuración
 window.__OBBY = { P, level, remotes, voice, approvals, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };

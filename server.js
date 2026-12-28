@@ -32,7 +32,11 @@ const MAX_PLAYERS = 16;
 
 const app = express();
 app.use(express.json({ limit: '4kb' }));
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
+app.use(express.static(path.join(__dirname, 'public'), {
+  maxAge: 0,
+  etag: true,
+  setHeaders: res => res.set('Cache-Control', 'no-cache, must-revalidate'),
+}));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 8 * 1024 });
@@ -163,6 +167,14 @@ function reassignHost(room) {
 }
 
 /* ───────── HTTP ───────── */
+// HTML/JS siempre frescos: evita que el celular se quede con una versión vieja
+app.use((req, res, next) => {
+  if (req.path === '/' || /\.(?:html|js|webmanifest)$/i.test(req.path)) {
+    res.set('Cache-Control', 'no-cache, must-revalidate');
+  }
+  next();
+});
+
 app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size, locked: !!ACCESS_CODE }));
 
 app.get('/api/config', (req, res) => res.json({
