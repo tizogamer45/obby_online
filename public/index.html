@@ -2,7 +2,15 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05070f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Obby">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" href="/icon-192.png">
 <title>OBBY ONLINE · Parkour con amigos</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1226'/%3E%3Crect x='6' y='18' width='9' height='7' rx='1.6' fill='%2367e8f9'/%3E%3Crect x='18' y='9' width='9' height='7' rx='1.6' fill='%23a78bfa'/%3E%3C/svg%3E">
 <style>
@@ -53,7 +61,7 @@
     border:1px solid rgba(120,160,255,.13)}
 
   /* ───── HUD ───── */
-  #hud{position:fixed;inset:0;pointer-events:none;z-index:20;opacity:0;transition:opacity .4s}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:20;opacity:0;transition:opacity .4s;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
   #hud.on{opacity:1}
   .panel{position:absolute;background:rgba(10,15,32,.66);border:1px solid rgba(120,160,255,.2);
     border-radius:14px;backdrop-filter:blur(10px)}
@@ -61,7 +69,7 @@
     pointer-events:auto}
   #roomBox .lbl{font-size:9.5px;letter-spacing:.2em;color:#7f90b5;font-weight:800}
   #code{font-size:23px;font-weight:900;letter-spacing:.14em;color:#7dd3fc;line-height:1}
-  #copy{padding:7px 11px;border-radius:9px;font-size:11.5px;background:rgba(103,232,249,.16);
+  #copy{padding:7px 11px;border-radius:9px;font-size:11.5px;white-space:nowrap;background:rgba(103,232,249,.16);
     color:#a5f3fc;border:1px solid rgba(103,232,249,.3);letter-spacing:.04em}
   #copy.ok{background:rgba(74,222,128,.2);color:#86efac;border-color:rgba(74,222,128,.4)}
 
@@ -141,7 +149,7 @@
   /* ───── CHAT DE VOZ ───── */
   #voiceBox{position:absolute;left:14px;top:98px;padding:8px;display:flex;
     align-items:center;gap:8px;pointer-events:auto;border-radius:14px}
-  #voiceJoin{padding:9px 13px;border-radius:10px;font-size:11.5px;letter-spacing:.06em;
+  #voiceJoin{padding:9px 13px;border-radius:10px;font-size:11px;letter-spacing:.04em;
     background:linear-gradient(100deg,rgba(74,222,128,.22),rgba(103,232,249,.22));
     color:#bbf7d0;border:1px solid rgba(74,222,128,.42);white-space:nowrap}
   #voiceJoin:hover{filter:brightness(1.15)}
@@ -198,6 +206,20 @@
     h1{font-size:31px}
     .sub{font-size:12.5px;margin-bottom:16px}
     .keys{font-size:10px}
+  }
+  @media (max-height:520px){
+    #roomBox{top:10px;left:10px;padding:6px 9px;gap:8px;border-radius:11px}
+    #roomBox .lbl{font-size:7.5px;letter-spacing:.12em}
+    #code{font-size:16px}
+    #copy{padding:5px 8px;font-size:9px;border-radius:7px}
+    #stats{top:10px;right:10px;padding:6px 10px;border-radius:11px;min-width:0}
+    #time{font-size:16px}
+    #meta{font-size:9px}
+    #progWrap{top:10px;width:min(30vw,250px);padding:6px 10px;border-radius:11px}
+    #progWrap .lbl{font-size:7.5px;margin-bottom:3px}
+    #voiceBox{top:64px;padding:6px;border-radius:12px}
+    #voiceJoin{padding:7px 11px;font-size:10.5px}
+    #list{top:118px}
   }
   @media (max-height:520px) and (pointer:coarse){
     #list{display:none}
@@ -262,7 +284,7 @@
     </div>
     <div class="err" id="err"></div>
     <div class="keys">
-      <span>WASD / ←↑↓→ mover</span><span>ESPACIO saltar</span><span>MOUSE mirar</span><span>🎧 Voz: V hablar · M mute</span>
+      <span>WASD / ←↑↓→ mover</span><span>ESPACIO saltar</span><span>MOUSE mirar</span><span>🎧 Voz: V hablar · M mute</span><span>📱 Celu: "Agregar a pantalla de inicio" = sin barra</span>
     </div>
   </div>
 </div>
@@ -285,9 +307,9 @@
 
 <!-- HUD -->
 <div id="hud">
-  <div class="panel" id="roomBox">
+  <div class="panel" id="roomBox" title="Código de la sala: es lo que tus amigos escriben para entrar (o usá COPIAR LINK)">
     <div>
-      <div class="lbl">SALA</div>
+      <div class="lbl">CÓDIGO DE SALA</div>
       <div id="code">····</div>
     </div>
     <button id="copy">COPIAR LINK</button>
@@ -304,7 +326,7 @@
   </div>
 
   <div class="panel" id="voiceBox">
-    <button id="voiceJoin">🎧 UNIRSE A VOZ</button>
+    <button id="voiceJoin">🎧 UNIRSE AL CHAT DE VOZ</button>
     <div id="voiceLive">
       <button id="micBtn" title="Mute (M)">🎤</button>
       <div class="vinfo">

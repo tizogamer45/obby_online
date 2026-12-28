@@ -170,6 +170,24 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
   } catch (e) { /* silencio */ }
 }
 
+
+/* ══════════════════ PANTALLA COMPLETA ══════════════════ */
+function pantallaCompleta() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+  if (!req) return;                                   // iPhone: se usa "Agregar a pantalla de inicio"
+  try {
+    const p = req.call(el, { navigationUI: 'hide' });
+    if (p && p.then) p.then(() => {
+      if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { });
+    }).catch(() => { });
+  } catch (e) { /* sin permiso */ }
+}
+// el navegador exige un gesto del usuario: aprovechamos el primero
+document.addEventListener('pointerdown', () => pantallaCompleta(), { once: true });
+window.addEventListener('keydown', function once() { pantallaCompleta(); window.removeEventListener('keydown', once); });
+
 /* ══════════════════ RED ══════════════════ */
 let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFails = 0;
 let myHost = false, accessKey = '', roomKeyValue = '', played = false, kicked = false;
@@ -406,7 +424,7 @@ function wishDir() {
   if (keys['d'] || keys['arrowright']) ix += 1;
   if (touch.active) { ix += touch.x; iz += touch.y; }
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-  const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+  const rx = -Math.cos(camYaw), rz = Math.sin(camYaw);   // derecha real de la cámara
   let dx = fx * iz + rx * ix;
   let dz = fz * iz + rz * ix;
   const len = Math.hypot(dx, dz);
@@ -1263,6 +1281,7 @@ function beginPlay() {
   if (played) return;
   played = true;
   hideWaiting();
+  pantallaCompleta();          // entramos a jugar a pantalla completa
   P.name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
   P.color = P.color || myColor();
   if (!avatar) { avatar = makeAvatar(P.color, P.name); scene.add(avatar.group); }
@@ -1342,7 +1361,7 @@ addEventListener('resize', onResize);
 if (innerWidth / innerHeight < 1) camDist = 12.5;
 
 // hook de depuración
-window.__OBBY = { P, level, remotes, voice, approvals, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), toast };
+window.__OBBY = { P, level, remotes, voice, approvals, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
 
 // arrancamos el render (menú de fondo con nivel visible)
 camera.position.set(0, 14, -22);
