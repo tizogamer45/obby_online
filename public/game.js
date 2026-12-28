@@ -176,6 +176,8 @@ let myHost = false, accessKey = '', roomKeyValue = '', played = false, kicked = 
 const approvals = new Map();   // jugadores esperando que el anfitrión los acepte
 const qs = new URLSearchParams(location.search);
 let hostToken = (qs.get('h') || '').trim(), canCreate = true;
+let adminPass = (qs.get('p') || '').trim() || localStorage.getItem('obby_adminpass') || '';
+if (qs.get('p')) localStorage.setItem('obby_adminpass', qs.get('p').trim());
 
 // aplica una lista completa de jugadores (modo HTTP)
 function applyPlayers(list) {
@@ -250,7 +252,7 @@ function tryWS(name, code, key, roomKey) {
       try { socket.close(); } catch (e) { }
       reject(new Error('ws timeout'));
     }, 4000);
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key, roomKey, host: hostToken }));
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key, roomKey, host: hostToken, hostPass: adminPass }));
     socket.onmessage = ev => {
       const m = JSON.parse(ev.data);
       if (m.t === 'err') {
@@ -276,7 +278,7 @@ function tryWS(name, code, key, roomKey) {
 async function joinHttp(name, code, key, roomKey) {
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name, code, key, roomKey, host: hostToken }),
+    body: JSON.stringify({ name, code, key, roomKey, host: hostToken, hostPass: adminPass }),
   });
   const m = await r.json();
   if (m.err) { const e = new Error(m.err); e.fromServer = true; throw e; }
@@ -1124,7 +1126,7 @@ codeInput.value = (qs.get('sala') || '').toUpperCase();
 if (hostToken) localStorage.setItem('obby_host', hostToken);
 else hostToken = localStorage.getItem('obby_host') || '';
 
-fetch('/api/config?h=' + encodeURIComponent(hostToken)).then(r => r.json()).then(c => {
+function aplicarConfig(c) {
   if (c && c.keyRequired) $('keyWrap').style.display = 'block';
   canCreate = c.hostRequired ? !!c.isHost : true;
   if (c.hostRequired && !c.isHost) {
@@ -1133,6 +1135,45 @@ fetch('/api/config?h=' + encodeURIComponent(hostToken)).then(r => r.json()).then
     const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La clave de la sala te la pasa el anfitrión.';
   }
   if (canCreate && c.hostRequired) { const b = $('hostBadge'); if (b) b.style.display = 'inline-block'; }
+  return c;
+}
+const pedirConfig = () => fetch('/api/config?h=' + encodeURIComponent(hostToken) + '&p=' + encodeURIComponent(adminPass))
+  .then(r => r.json());
+
+function desbloquearAnfitrion() {
+  $('adminGate').style.display = 'none';
+  const btn = $('create'); if (btn) btn.style.display = '';
+  const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'none';
+  const rh = $('roomKeyHint'); if (rh) rh.textContent = 'Al crear la sala, la definís vos. Al entrar, es la que te pasaron.';
+  const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
+  canCreate = true;
+}
+
+pedirConfig().then(c => {
+  aplicarConfig(c);
+  // el link del anfitrión tiene contraseña → pedirla antes de dejar crear salas
+  if (c.hostRequired && c.passRequired && !c.isHost) {
+    const gate = $('adminGate');
+    gate.style.display = 'flex';
+    $('gateErr').textContent = adminPass ? 'Contraseña incorrecta' : '';
+    $('gatePass').value = '';
+    const go = () => {
+      adminPass = ($('gatePass').value || '').trim();
+      pedirConfig().then(c2 => {
+        if (c2 && c2.isHost) {
+          localStorage.setItem('obby_adminpass', adminPass);
+          desbloquearAnfitrion();
+        } else {
+          $('gateErr').textContent = 'Contraseña incorrecta';
+          $('gatePass').value = '';
+          $('gatePass').focus();
+        }
+      });
+    };
+    $('gateGo').onclick = go;
+    $('gatePass').onkeydown = e => { if (e.key === 'Enter') go(); };
+    setTimeout(() => $('gatePass').focus(), 300);
+  }
 }).catch(() => { });
 
 function myColor() {

@@ -99,12 +99,18 @@ Seteando `HOST_KEY` en el servidor se separan dos direcciones:
 | `https://tu-app.onrender.com` | **Los pibes** | Solo entrar a una sala con el link o el código |
 
 - Sin el `?h=TU_CLAVE` **nadie puede crear salas** (el servidor lo rechaza, no es solo que el botón esté oculto).
+- **Contraseña de administrador** (`ADMIN_PASS`): aunque alguien reciba el link del anfitrión por error, le aparece una pantalla que pide la contraseña y no puede hacer nada sin ella. Se escribe una vez y el navegador la recuerda.
 - La clave queda guardada en el navegador: al anfitrión le alcanza con abrir el link una vez.
 - Si `HOST_KEY` está vacía, todos pueden crear salas (modo abierto).
 
 ```bash
-HOST_KEY=tuclave node server.js
+HOST_KEY=tuclave ADMIN_PASS=jefe123 node server.js
 ```
+
+| Variable | Para qué | Dónde aparece |
+|---|---|---|
+| `HOST_KEY` | marca el link del anfitrión | en la URL: `?h=...` |
+| `ADMIN_PASS` | contraseña que se tipea | nunca en la URL |
 
 **1b. Clave de acceso global (opcional, para todo el juego)**
 Capa extra para cerrar el juego entero. Se activa con la variable de entorno `ACCESS_CODE`:
