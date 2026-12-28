@@ -1150,10 +1150,11 @@ codeInput.value = (qs.get('sala') || '').toUpperCase();
 function aplicarConfig(c) {
   if (c && c.keyRequired) $('keyWrap').style.display = 'block';
   canCreate = c.hostRequired ? !!c.isHost : true;
+  const btn = $('create');
+  if (btn) btn.style.display = canCreate ? '' : 'none';   // nace oculto; solo el anfitrión lo ve
   if (c.hostRequired && !c.isHost) {
-    const btn = $('create'); if (btn) btn.style.display = 'none';
-    const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'block';
-    const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La clave de la sala te la pasa el anfitrión.';
+    const hint = $('joinOnlyHint'); if (hint) hint.style.display = 'none';
+    modoJugador();
   }
   if (canCreate && c.hostRequired) {
     const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
@@ -1173,6 +1174,20 @@ function desbloquearAnfitrion() {
   const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
   const jb = $('joinBlock'); if (jb) jb.style.display = 'none';
   canCreate = true;
+}
+
+function modoJugador() {
+  const card = document.querySelector('.card');
+  if (card) card.classList.add('player');
+  const row = document.querySelector('#joinBlock .row');
+  const rw = $('roomKeyWrap'), joinBtn = $('join'), or = $('orLabel'), codeLbl = $('codeLabel');
+  if (row && rw && joinBtn && rw.parentElement !== row) row.insertBefore(rw, joinBtn);
+  if (or) or.textContent = 'ENTRÁ A LA SALA';
+  if (codeLbl) codeLbl.style.display = 'block';
+  const opt = $('roomKeyOpt'); if (opt) opt.style.display = 'none';
+  const rk = $('roomKey'); if (rk) rk.placeholder = 'opcional';
+  const rh = $('roomKeyHint');
+  if (rh) rh.textContent = 'Solo si la sala tiene clave: te la pasa el anfitrión.';
 }
 
 function cargarConfig(intento) {
@@ -1300,7 +1315,12 @@ function beginPlay() {
   if (played) return;
   played = true;
   hideWaiting();
-  pantallaCompleta();          // entramos a jugar a pantalla completa
+  const appEl2 = document.getElementById('app');
+  if (appEl2) appEl2.classList.add('playing');   // ahora sí: horizontal a la fuerza
+  onResize();
+  setTimeout(onResize, 120);
+  setTimeout(onResize, 400);
+  pantallaCompleta();          // y pantalla completa, sin barra
   P.name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
   P.color = P.color || myColor();
   if (!avatar) { avatar = makeAvatar(P.color, P.name); scene.add(avatar.group); }
@@ -1318,7 +1338,13 @@ function beginPlay() {
 }
 
 function startGame(withCode) {
-  const name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
+  const name = (nameInput.value || '').trim().slice(0, 12);
+  if (!name) {
+    $('err').textContent = 'Poné tu nombre para entrar';
+    nameInput.focus();
+    $('create').disabled = false; $('join').disabled = false;
+    return;
+  }
   P.name = name;
   accessKey = (keyInput.value || '').trim();
   roomKeyValue = (roomKeyInput.value || '').trim();
