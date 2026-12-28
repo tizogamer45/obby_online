@@ -1123,8 +1123,8 @@ try {
 codeInput.value = (qs.get('sala') || '').toUpperCase();
 
 /* ── ¿quién soy: anfitrión con link propio, o jugador que solo entra? ── */
-if (hostToken) localStorage.setItem('obby_host', hostToken);
-else hostToken = localStorage.getItem('obby_host') || '';
+// Solo soy anfitrión si el link trae ?h=... El link general NUNCA deja crear,
+// aunque este navegador ya haya sido anfitrión alguna vez.
 
 function aplicarConfig(c) {
   if (c && c.keyRequired) $('keyWrap').style.display = 'block';
