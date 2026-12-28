@@ -58,7 +58,7 @@ function newCode() {
 function getRoom(code, create = false) {
   if (rooms.has(code)) return rooms.get(code);
   if (!create) return null;
-  const room = { players: new Map(), hostId: null, signals: new Map(), key: '', createdAt: Date.now() };
+  const room = { players: new Map(), hostId: null, signals: new Map(), key: '', okNames: new Set(), createdAt: Date.now() };
   rooms.set(code, room);
   return room;
 }
@@ -66,6 +66,13 @@ function getRoom(code, create = false) {
 function keyOk(k) {
   if (!ACCESS_CODE) return true;
   return String(k || '').trim().toUpperCase() === ACCESS_CODE.toUpperCase();
+}
+
+function randomRoomKey() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // sin I/O/0/1 para que no se confundan
+  let k = '';
+  for (let i = 0; i < 4; i++) k += A[crypto.randomInt(A.length)];
+  return k;
 }
 
 function pickColor(room) {
@@ -124,6 +131,7 @@ function approve(room, targetId) {
   const t = room.players.get(targetId);
   if (!t || t.approved) return false;
   t.approved = true;
+  room.okNames.add(t.name);          // si se va y vuelve, entra sin molestar de nuevo
   sendTo(room, t.id, { t: 'approved' });
   broadcast(room, {
     t: 'j', p: { id: t.id, name: t.name, color: t.color, x: 0, y: 1.05, z: 0, voice: false },
@@ -207,18 +215,19 @@ app.post('/api/join', (req, res) => {
   if (room.players.size >= MAX_PLAYERS) return res.json({ err: 'La sala está llena (16 jugadores)' });
 
   const isFirst = room.players.size === 0;
+  const duenio = hostOk(b.host, b.hostPass);
   const roomKey = String(b.roomKey || '').trim().toUpperCase().slice(0, 20);
-  if (!isFirst && room.key && roomKey !== room.key) return res.json({ err: 'Clave de la sala incorrecta' });
-  if (isFirst) room.key = roomKey;
+  if (!isFirst && room.key && roomKey !== room.key && !duenio) return res.json({ err: 'Clave de la sala incorrecta' });
+  if (isFirst) room.key = roomKey || randomRoomKey();
 
   const player = {
     id: crypto.randomBytes(4).toString('hex'),
     name, color: pickColor(room), ws: null,
-    approved: isFirst,
+    approved: isFirst || duenio || room.okNames.has(name),
     x: 0, y: 1.05, z: 0, r: 0, prog: 0, fin: false, time: 0, voice: false, t: Date.now(),
   };
   room.players.set(player.id, player);
-  if (isFirst) room.hostId = player.id;
+  if (isFirst || duenio) { room.hostId = player.id; room.okNames.add(player.name); }
 
   if (player.approved) {
     broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0, voice: false } }, player.id);
@@ -233,6 +242,7 @@ app.post('/api/join', (req, res) => {
     pending: !player.approved,
     host: player.approved,
     hasKey: !!room.key,
+    roomKey: room.key,
     players: player.approved ? snapshot(room) : [],
   });
 });
@@ -335,21 +345,22 @@ wss.on('connection', ws => {
       }
 
       const isFirst = room.players.size === 0;
+      const duenio = hostOk(m.host, m.hostPass);
       const roomKey = String(m.roomKey || '').trim().toUpperCase().slice(0, 20);
-      if (!isFirst && room.key && roomKey !== room.key) {
+      if (!isFirst && room.key && roomKey !== room.key && !duenio) {
         ws.send(JSON.stringify({ t: 'err', msg: 'Clave de la sala incorrecta' }));
         return;
       }
-      if (isFirst) room.key = roomKey;   // el anfitrión define la clave al crear
+      if (isFirst) room.key = roomKey || randomRoomKey();   // la sala siempre nace con clave
 
       const player = {
         id: crypto.randomBytes(4).toString('hex'),
         name, color: pickColor(room), ws,
-        approved: isFirst,
+        approved: isFirst || duenio || room.okNames.has(name),
         x: 0, y: 1.05, z: 0, r: 0, prog: 0, fin: false, time: 0, voice: false, t: Date.now(),
       };
       room.players.set(player.id, player);
-      if (isFirst) room.hostId = player.id;
+      if (isFirst || duenio) { room.hostId = player.id; room.okNames.add(player.name); }
       state.room = code; state.id = player.id;
 
       ws.send(JSON.stringify({
@@ -357,6 +368,7 @@ wss.on('connection', ws => {
         pending: !player.approved,
         host: player.approved,
         hasKey: !!room.key,
+        roomKey: room.key,
         players: player.approved ? snapshot(room) : [],
       }));
 

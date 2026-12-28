@@ -174,6 +174,18 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
 }
 
 
+/* jugando: cualquier toque recupera la pantalla completa si el sistema la sacó */
+document.addEventListener('pointerdown', () => {
+  if (!played) return;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  pantallaCompleta(true);
+}, true);
+
+/* al volver de otra app, recalcular tamaño/orientación */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { setTimeout(onResize, 150); setTimeout(onResize, 500); }
+});
+
 /* ══════════════════ INSTALAR COMO APP ══════════════════ */
 const esSeguro = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 if ('serviceWorker' in navigator && esSeguro) {
@@ -236,11 +248,7 @@ function pantallaCompleta(conGiro) {
   if (!req) return;                                   // iPhone: se usa "Agregar a pantalla de inicio"
   try {
     const p = req.call(el, { navigationUI: 'hide' });
-    if (p && p.then) p.then(() => {
-      if (conGiro && screen.orientation && screen.orientation.lock) {
-        screen.orientation.lock('landscape').catch(() => { });
-      }
-    }).catch(() => { });
+    if (p && p.then) p.then(() => { }).catch(() => { });
   } catch (e) { /* sin permiso */ }
 }
 // OJO: la pantalla completa se pide RECIÉN al entrar a la sala (beginPlay),
@@ -342,6 +350,7 @@ function tryWS(name, code, key, roomKey) {
       document.getElementById('code').textContent = roomCode;
       myHost = !!m.host; P.color = m.color || P.color;
       if (m.hasKey) $('code').textContent = roomCode + ' 🔒';
+      if (m.roomKey) { roomKeyValue = m.roomKey; const ck = $('codeKey'); if (ck && m.host) { ck.textContent = 'CLAVE ' + m.roomKey; ck.style.display = 'block'; } }
       for (const pl of m.players) addRemote(pl);
       wireWs(socket);
       resolve({ pending: !!m.pending });
@@ -361,6 +370,7 @@ async function joinHttp(name, code, key, roomKey) {
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
   myHost = !!m.host;
   document.getElementById('code').textContent = roomCode + (m.hasKey ? ' 🔒' : '');
+  if (m.roomKey) { roomKeyValue = m.roomKey; const ck = $('codeKey'); if (ck && m.host) { ck.textContent = 'CLAVE ' + m.roomKey; ck.style.display = 'block'; } }
   applyPlayers(m.players || []);
   startPolling();
   return { pending: !!m.pending };
@@ -1196,7 +1206,8 @@ try {
   keyInput.value = localStorage.getItem('obby_key') || '';
   roomKeyInput.value = localStorage.getItem('obby_roomkey') || '';
 } catch (e) { nameInput.value = qs.get('n') || ''; }
-codeInput.value = (qs.get('sala') || '').toUpperCase();
+codeInput.value = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+{ const cq = (qs.get('clave') || '').trim(); if (cq && !roomKeyInput.value) roomKeyInput.value = cq; }
 
 /* ── ¿quién soy: anfitrión con link propio, o jugador que solo entra? ── */
 // Solo soy anfitrión si el link trae ?h=... El link general NUNCA deja crear,
@@ -1214,7 +1225,8 @@ function aplicarConfig(c) {
   if (canCreate && c.hostRequired) {
     const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
     const jb = $('joinBlock'); if (jb) jb.style.display = 'none';   // el anfitrión crea, no entra con código
-    const rh = $('roomKeyHint'); if (rh) rh.textContent = 'La definís vos al crear la sala.';
+    const rkw = $('roomKeyWrap'); if (rkw) rkw.style.display = 'none';  // la clave la genera el juego
+    const gap = rkw && rkw.nextElementSibling; if (gap && gap.className === 'gap') gap.style.display = 'none';
   }
   return c;
 }
@@ -1228,6 +1240,8 @@ function desbloquearAnfitrion() {
   const rh = $('roomKeyHint'); if (rh) rh.textContent = 'Al crear la sala, la definís vos. Al entrar, es la que te pasaron.';
   const b = $('hostBadge'); if (b) b.style.display = 'inline-block';
   const jb = $('joinBlock'); if (jb) jb.style.display = 'none';
+  const rkw = $('roomKeyWrap');
+  if (rkw) { const gap = rkw.nextElementSibling; rkw.style.display = 'none'; if (gap && gap.className === 'gap') gap.style.display = 'none'; }
   canCreate = true;
 }
 
@@ -1281,6 +1295,25 @@ function usarConfig(c) {
     setTimeout(() => $('gatePass').focus(), 300);
   }
 }
+/* ¿me recargaron estando en una sala? → entro solo, sin pasar por el menú */
+(function autoReentrar() {
+  let ses = null;
+  try { ses = JSON.parse(sessionStorage.getItem('obby_sesion') || 'null'); } catch (e) { }
+  const salaURL = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  if (!ses || !ses.code) return;
+  if (salaURL && salaURL !== ses.code) return;           // me mandaron a OTRA sala: mando el link
+  if (Date.now() - (ses.t || 0) > 3 * 60 * 60 * 1000) return;
+  const nombre = (localStorage.getItem('obby_name') || '').trim();
+  if (!nombre) return;
+  codeInput.value = ses.code;
+  if (ses.clave && !roomKeyInput.value) roomKeyInput.value = ses.clave;
+  nameInput.value = nombre;
+  setTimeout(() => {
+    toast('Volviendo a la sala ' + ses.code + '…');
+    startGame(ses.code);
+  }, 700);
+})();
+
 cargarConfig(0);
 
 function myColor() {
@@ -1382,6 +1415,14 @@ function beginPlay() {
   $('menu').classList.add('hide');
   $('hud').classList.add('on');
   $('hint').style.opacity = isTouch ? 0 : 1;
+  // recordamos la sala en la URL y en la sesión: si el celu recarga al volver, entrás solo
+  try {
+    sessionStorage.setItem('obby_sesion', JSON.stringify({ code: roomCode, clave: roomKeyValue, host: myHost, t: Date.now() }));
+    const u = new URL(location.href);
+    u.searchParams.set('sala', roomCode);
+    if (roomKeyValue) u.searchParams.set('clave', roomKeyValue); else u.searchParams.delete('clave');
+    history.replaceState(null, '', u.toString());
+  } catch (e) { }
   running = true;
   last = performance.now();
   updateHUD(); renderList();
@@ -1434,16 +1475,23 @@ codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') $('join').cl
 nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') $('create').click(); });
 
 $('copy').onclick = async () => {
-  const u = new URL(location.href);
-  u.searchParams.set('sala', roomCode);
-  u.searchParams.set('n', P.name);
-  const url = u.toString();
-  try {
-    await navigator.clipboard.writeText(url);
+  // link limpio: SOLO el código (y la clave si la sala tiene) — nunca la clave de anfitrión
+  const url = location.origin + location.pathname + '?sala=' + encodeURIComponent(roomCode)
+    + (roomKeyValue ? '&clave=' + encodeURIComponent(roomKeyValue) : '');
+  const lineas = ['🎮 Obby Online — sumate a mi sala', url, 'Código: ' + roomCode];
+  if (roomKeyValue) lineas.push('🔑 Clave: ' + roomKeyValue);
+  const texto = lineas.join('\n');
+  const listo = () => {
     $('copy').textContent = '¡COPIADO!'; $('copy').classList.add('ok');
-    setTimeout(() => { $('copy').textContent = 'COPIAR LINK'; $('copy').classList.remove('ok'); }, 1600);
-  } catch (e) {
-    prompt('Copiá este link y mandáselo a tus amigos:', url);
+    setTimeout(() => { $('copy').textContent = 'COMPARTIR'; $('copy').classList.remove('ok'); }, 1800);
+  };
+  try { await navigator.clipboard.writeText(texto); listo(); }
+  catch (e) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = texto; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); listo();
+    } catch (e2) { prompt('Copiá y mandá esto a tus amigos:', texto); }
   }
 };
 
