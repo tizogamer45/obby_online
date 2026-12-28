@@ -820,7 +820,7 @@ function showWin() {
 
 /* ══════════════════ CHAT DE VOZ (WebRTC mesh) ══════════════════ */
 const voice = {
-  on: false, muted: false, ptt: false,
+  on: false, muted: false, spk: true,
   stream: null, ctx: null, localAnalyser: null, localSpeaking: false,
   peers: new Map(),     // id -> { pc, audio, analyser, pending[] }
   early: new Map(),     // candidatos que llegaron antes que la oferta
@@ -907,6 +907,7 @@ function createPeer(id, initiator) {
       peer.audio = el;
     }
     peer.audio.srcObject = stream;
+    peer.audio.muted = !voice.spk;
     peer.audio.play().catch(() => { });
     peer.analyser = makeAnalyser(stream);
   };
@@ -1009,11 +1010,13 @@ async function joinVoice() {
   }
   voice.on = true;
   voice.muted = false;
+  try { voice.spk = localStorage.getItem('obby_spk') !== '0'; } catch (e) { voice.spk = true; }
   audioCtx();
   voice.localAnalyser = makeAnalyser(voice.stream);
   voice.stream.getAudioTracks().forEach(t => { t.enabled = true; });
   btn.classList.remove('asking');
   sendVoiceState(true);
+  applySpeaker();
   updateVoiceUI();
   syncVoicePeers();
   renderList();
@@ -1035,21 +1038,28 @@ function leaveVoice() {
 
 function applyMicState() {
   if (!voice.stream) return;
-  const live = !voice.muted || voice.ptt;
-  voice.stream.getAudioTracks().forEach(t => { t.enabled = live; });
+  voice.stream.getAudioTracks().forEach(t => { t.enabled = !voice.muted; });
 }
 
+/* micrófono propio: V o el botón del mic */
 function setMuted(m) {
   voice.muted = m;
   applyMicState();
   updateVoiceUI();
+  toast(m ? '🔇 Micrófono apagado' : '🎤 Micrófono prendido');
 }
 
-function setPTT(on) {
-  if (!voice.on || voice.ptt === on) return;
-  voice.ptt = on;
-  applyMicState();
+/* sonido de los DEMÁS: M o el botón del parlante */
+function applySpeaker() {
+  for (const [, p] of voice.peers) if (p.audio) p.audio.muted = !voice.spk;
+  try { localStorage.setItem('obby_spk', voice.spk ? '1' : '0'); } catch (e) { }
+}
+
+function setSpeaker(on) {
+  voice.spk = on;
+  applySpeaker();
   updateVoiceUI();
+  toast(on ? '🔊 Escuchás a los demás' : '🔈 Silenciaste a los demás (vos seguís hablando)');
 }
 
 function updateVoiceUI() {
@@ -1057,11 +1067,10 @@ function updateVoiceUI() {
   if (!join || !live) return;
   join.style.display = voice.on ? 'none' : 'flex';
   live.style.display = voice.on ? 'flex' : 'none';
-  const mic = $('micBtn');
-  mic.textContent = voice.muted ? '🔇' : '🎤';
-  mic.classList.toggle('muted', voice.muted);
-  mic.classList.toggle('ptt', voice.ptt);
-  $('voiceState').textContent = voice.ptt ? 'Hablando (V)' : (voice.muted ? 'Mic muteado' : 'Mic abierto');
+  const mic = $('micBtn'), spk = $('spkBtn');
+  if (mic) { mic.classList.toggle('off', voice.muted); mic.title = voice.muted ? 'Micrófono apagado — tocá para prender (V)' : 'Micrófono prendido — tocá para apagar (V)'; }
+  if (spk) { spk.classList.toggle('off', !voice.spk); spk.title = voice.spk ? 'Escuchás a los demás — tocá para silenciarlos (M)' : 'Silenciaste a los demás — tocá para escucharlos (M)'; }
+  $('voiceState').textContent = (voice.muted ? 'Mic apagado' : 'Mic prendido') + (voice.spk ? '' : ' · sin sonido');
   join.textContent = '🎧 UNIRSE A VOZ';
 }
 
@@ -1081,7 +1090,7 @@ function updateVoiceDots() {
 
 // niveles de audio (para el indicador de "está hablando")
 function updateVoiceLevels() {
-  voice.localSpeaking = voice.on && (!voice.muted || voice.ptt) && levelOf(voice.localAnalyser) > 0.022;
+  voice.localSpeaking = voice.on && !voice.muted && levelOf(voice.localAnalyser) > 0.022;
   for (const [id, p] of voice.peers) {
     voice.speaking.set(id, p.analyser ? levelOf(p.analyser) > 0.018 : false);
   }
@@ -1090,7 +1099,8 @@ function updateVoiceLevels() {
 
 /* ── botones ── */
 $('voiceJoin').onclick = () => joinVoice();
-$('micBtn').onclick = () => setMuted(!voice.muted);
+$('micBtn').onclick = () => { if (!voice.on) return joinVoice(); setMuted(!voice.muted); };
+$('spkBtn').onclick = () => { if (!voice.on) return joinVoice(); setSpeaker(!voice.spk); };
 $('voiceLeave').onclick = () => leaveVoice();
 addEventListener('beforeunload', () => { if (voice.on) sendVoiceState(false); });
 
@@ -1100,15 +1110,14 @@ const isTouch = matchMedia('(pointer:coarse)').matches;
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
-  if (k === 'v' && !e.repeat) setPTT(true);
-  if (k === 'm' && !e.repeat) setMuted(!voice.muted);
+  if (k === 'v' && !e.repeat && voice.on) setMuted(!voice.muted);
+  if (k === 'm' && !e.repeat && voice.on) setSpeaker(!voice.spk);
   if (k === ' ' || k === 'spacebar') { P.jumpBuf = 0.13; e.preventDefault(); }
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });
 addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
   keys[k] = false;
-  if (k === 'v') setPTT(false);
 });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 

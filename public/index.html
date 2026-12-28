@@ -168,12 +168,18 @@
   #voiceJoin:hover{filter:brightness(1.15)}
   #voiceJoin.asking{opacity:.6}
   #voiceLive{display:none;align-items:center;gap:8px}
-  #micBtn{width:36px;height:36px;border-radius:50%;font-size:15px;line-height:1;
+  .vbtn{width:38px;height:38px;border-radius:50%;position:relative;flex:0 0 auto;
     background:rgba(74,222,128,.13);border:1px solid rgba(74,222,128,.38);color:#e8fff0;
-    display:flex;align-items:center;justify-content:center;flex:0 0 auto;
-    box-shadow:inset 0 0 10px rgba(74,222,128,.16)}
-  #micBtn.muted{background:rgba(248,113,113,.18);border-color:rgba(248,113,113,.5)}
-  #micBtn.ptt{box-shadow:0 0 0 3px rgba(74,222,128,.35)}
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:inset 0 0 10px rgba(74,222,128,.16);transition:background .12s,border-color .12s}
+  .vbtn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;
+    stroke-linecap:round;stroke-linejoin:round;display:block}
+  .vbtn .slash{display:none;position:absolute;left:50%;top:50%;width:27px;height:2.5px;
+    background:#f87171;border-radius:2px;transform:translate(-50%,-50%) rotate(-45deg);
+    box-shadow:0 0 0 2px rgba(8,14,30,.92)}
+  .vbtn.off{background:rgba(248,113,113,.16);border-color:rgba(248,113,113,.5);color:#fecaca}
+  .vbtn.off .slash{display:block}
+  .vbtn:active{transform:scale(.94)}
   .vinfo{min-width:96px;line-height:1.25}
   #voiceState{font-size:11.5px;font-weight:800;color:#dbeafe}
   .vsub{font-size:9px;color:#7f90b5;font-weight:700;letter-spacing:.04em;margin-top:1px}
@@ -208,8 +214,11 @@
     .vinfo{display:none}
     #approve{top:auto;bottom:96px;min-width:250px;padding:9px 10px}
     .apName{max-width:90px;font-size:12px}
-    #micBtn{width:42px;height:42px}
-    #voiceLive{gap:6px}
+    .vbtn{width:50px;height:50px}
+    .vbtn svg{width:24px;height:24px}
+    .vbtn .slash{width:34px;height:3px}
+    #voiceLive{gap:8px}
+    #voiceLeave{width:32px;height:32px;font-size:14px}
     .prow{font-size:10.5px;gap:5px}
     .prow .pc{font-size:8.5px}
     .dot{width:7px;height:7px}
@@ -368,10 +377,17 @@
   <div class="panel" id="voiceBox">
     <button id="voiceJoin">🎧 UNIRSE AL CHAT DE VOZ</button>
     <div id="voiceLive">
-      <button id="micBtn" title="Mute (M)">🎤</button>
+      <button id="micBtn" class="vbtn" title="Micrófono: prender / apagar (V)" aria-label="Micrófono">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
+        <span class="slash"></span>
+      </button>
+      <button id="spkBtn" class="vbtn" title="Escuchar a los demás: sí / no (M)" aria-label="Sonido">
+        <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.2 6.4a8 8 0 0 1 0 11.2"/></svg>
+        <span class="slash"></span>
+      </button>
       <div class="vinfo">
         <div id="voiceState">Mic abierto</div>
-        <div class="vsub">V = hablar · M = mute</div>
+        <div class="vsub">V = mic · M = sonido</div>
       </div>
       <button id="voiceLeave" title="Salir del chat de voz">✕</button>
     </div>
@@ -420,6 +436,6 @@
 <script type="importmap">
 { "imports": { "three": "/vendor/three.module.js" } }
 </script>
-<script type="module" src="/game.js?v=12"></script>
+<script type="module" src="/game.js?v=13"></script>
 </body>
 </html>
