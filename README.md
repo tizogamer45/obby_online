@@ -75,6 +75,30 @@ Hay 5 checkpoints repartidos. Todo el juego es determinístico (misma semilla = 
 
 ---
 
+## 🔒 Control de acceso
+
+Hay dos candados, y se pueden usar juntos:
+
+**1. Clave de acceso (opcional, para todo el juego)**
+Se activa con la variable de entorno `ACCESS_CODE`:
+
+```bash
+ACCESS_CODE=tuclave node server.js
+```
+
+Si está puesta, la pantalla de inicio pide la clave y **nadie entra sin ella** (tampoco puede crear salas). Si no está puesta, el juego queda abierto y el servidor lo avisa en el log con un ⚠️.
+
+En Render: **Environment ▸ Add Environment Variable** → `ACCESS_CODE` = tu clave → redeploy.
+
+**2. Aprobación del anfitrión (siempre activa)**
+El primero que entra a una sala es el **anfitrión**. Cada jugador nuevo queda en una pantalla de *"Esperando permiso"* y al anfitrión le aparece un panel con **ACEPTAR / ✕**. Recién ahí entra a jugar. Si el anfitrión rechaza, el jugador ve *"No te aceptaron"* y no se puede reconectar solo.
+
+Si el anfitrión se va, el mando pasa automáticamente al jugador más antiguo de la sala (le avisa con 👑).
+
+> La clave se guarda en el navegador para no tener que escribirla cada vez. Es una clave compartida del grupo: no es autenticación de verdad, es para que no entre cualquiera.
+
+---
+
 ## 🌐 Cómo compartirlo con amigos (importante)
 
 Hay dos formas de conectarse, y el juego **elige automáticamente**:
@@ -85,7 +109,10 @@ Hay dos formas de conectarse, y el juego **elige automáticamente**:
 ### Opción A · Preview de Arena (rápido, para probar entre 2)
 El preview de este workspace sirve para probar, pero el proxy de preview puede pedir un token de acceso, así que **puede que no abra en el celular de un amigo**. Para eso está la opción B.
 
-### Opción B · Netlify (requiere "Netlify Server")
+### Opción B · Netlify (requiere "Netlify Server") — *archivos opcionales, no incluidos*
+
+> Los archivos `netlify.toml` y `netlify/server/index.ts` los sacamos del repo porque vamos con Render. Si algún día querés Netlify, hay que volver a agregarlos (pedímelos).
+
 Un sitio estático normal en Netlify **no sirve**: el juego necesita un proceso que mantenga el WebSocket abierto y guarde las salas en memoria, y las Netlify Functions atienden una request y terminan.
 
 Desde noviembre de 2026 existe **Netlify Server**, un backend Node de larga duración con WebSockets que corre Express tal cual. La adaptación ya está hecha en el repo:

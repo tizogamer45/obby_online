@@ -172,6 +172,8 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
 
 /* ══════════════════ RED ══════════════════ */
 let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFails = 0;
+let myHost = false, accessKey = '', played = false, kicked = false;
+const approvals = new Map();   // jugadores esperando que el anfitrión los acepte
 const qs = new URLSearchParams(location.search);
 
 // aplica una lista completa de jugadores (modo HTTP)
@@ -202,6 +204,10 @@ function wireWs(socket) {
     if (m.t === 'j') {
       addRemote(m.p); toast(`${m.p.name} se unió`); beep(520, 0.07, 'sine', 0.04); renderList();
     } else if (m.t === 'l') { removeRemote(m.id); renderList(); }
+    else if (m.t === 'approved') { hideWaiting(); beginPlay(); }
+    else if (m.t === 'rejected') { showRejected(m.msg); }
+    else if (m.t === 'pending') { addApproval(m.p); }
+    else if (m.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(m.pend || []); }
     else if (m.t === 'voice') {
       const r = remotes.get(m.id);
       if (r) r.voice = !!m.on;
@@ -224,12 +230,14 @@ function wireWs(socket) {
     }
   };
   socket.onclose = () => {
-    if (mode === 'ws') { toast('Conexión perdida · pasando a modo HTTP'); fallbackHttp(); }
+    if (mode !== 'ws' || kicked || !played) return;   // rechazado o en el menú: no reconectar
+    toast('Conexión perdida · pasando a modo HTTP');
+    fallbackHttp();
   };
 }
 
 // intenta WebSocket; si el proxy lo bloquea, usa HTTP
-function tryWS(name, code) {
+function tryWS(name, code, key) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -241,7 +249,7 @@ function tryWS(name, code) {
       try { socket.close(); } catch (e) { }
       reject(new Error('ws timeout'));
     }, 4000);
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code }));
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, code, key }));
     socket.onmessage = ev => {
       const m = JSON.parse(ev.data);
       if (m.t === 'err') { settled = true; clearTimeout(timer); try { socket.close(); } catch (e) { } return reject(new Error(m.msg)); }
@@ -249,26 +257,29 @@ function tryWS(name, code) {
       settled = true; clearTimeout(timer);
       ws = socket; mode = 'ws'; myId = m.id; roomCode = m.code;
       document.getElementById('code').textContent = roomCode;
+      myHost = !!m.host; P.color = m.color || P.color;
       for (const pl of m.players) addRemote(pl);
       wireWs(socket);
-      resolve();
+      resolve({ pending: !!m.pending });
     };
     socket.onerror = () => { if (!settled) { settled = true; clearTimeout(timer); reject(new Error('ws error')); } };
     socket.onclose = () => { if (!settled) { settled = true; clearTimeout(timer); reject(new Error('ws close')); } };
   });
 }
 
-async function joinHttp(name, code) {
+async function joinHttp(name, code, key) {
   const r = await fetch('/api/join', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name, code }),
+    body: JSON.stringify({ name, code, key }),
   });
   const m = await r.json();
   if (m.err) throw new Error(m.err);
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
+  myHost = !!m.host;
   document.getElementById('code').textContent = roomCode;
-  applyPlayers(m.players);
+  applyPlayers(m.players || []);
   startPolling();
+  return { pending: !!m.pending };
 }
 
 function startPolling() {
@@ -287,9 +298,22 @@ function startPolling() {
       });
       const m = await r.json();
       pollFails = 0;
-      if (m.gone) { myId = null; toast('Se perdió la sala'); return; }
+      if (m.gone) {
+        myId = null;
+        if (m.rejected) showRejected(m.rejected);
+        else toast('Se perdió la sala');
+        return;
+      }
       applyPlayers(m.players || []);
-      if (m.sig) for (const s2 of m.sig) if (s2.t === 'sig') handleSig(s2.from, s2.data);
+      if (m.pending === false && !played) { hideWaiting(); beginPlay(); }
+      if (m.pend) setApprovals(m.pend);
+      if (m.sig) for (const sg of m.sig) {
+        if (sg.t === 'sig') handleSig(sg.from, sg.data);
+        else if (sg.t === 'approved') { hideWaiting(); beginPlay(); }
+        else if (sg.t === 'rejected') showRejected(sg.msg);
+        else if (sg.t === 'pending') addApproval(sg.p);
+        else if (sg.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(sg.pend || []); }
+      }
     } catch (e) {
       if (++pollFails === 6) toast('Sin conexión con el servidor');
     }
@@ -301,24 +325,25 @@ async function fallbackHttp() {
   if (mode === 'http') return;
   mode = 'http';
   for (const id of [...remotes.keys()]) removeRemote(id);
-  try { await joinHttp(P.name || 'Jugador', roomCode || ''); }
+  try { await joinHttp(P.name || 'Jugador', roomCode || '', accessKey); }
   catch (e) { toast('No se pudo reconectar'); }
 }
 
-async function connect(name, code, onOk, onErr) {
+async function connect(name, code, key, onOk, onErr) {
   if (qs.get('http') === '1') {          // forzar transporte HTTP (útil si un proxy bloquea WS)
-    try { await joinHttp(name, code); onOk(); }
+    try { const r = await joinHttp(name, code, key); onOk(r); }
     catch (e) { onErr(e.message || 'No se pudo conectar'); }
     return;
   }
   try {
-    await tryWS(name, code);
-    onOk();
+    const r = await tryWS(name, code, key);
+    onOk(r);
   } catch (wsErr) {
+    if (/clave/i.test(wsErr.message || '')) return onErr(wsErr.message);
     // el proxy puede bloquear WebSocket → probamos HTTP
     try {
-      await joinHttp(name, code);
-      onOk();
+      const r = await joinHttp(name, code, key);
+      onOk(r);
     } catch (e) {
       onErr(e.message && e.message.length < 60 && !/ws/.test(e.message) ? e.message : 'No se pudo conectar');
     }
@@ -1078,33 +1103,137 @@ function initTouch() {
 /* ══════════════════ MENÚ ══════════════════ */
 const nameInput = $('name');
 const codeInput = $('joinCode');
-nameInput.value = qs.get('n') || '';
+const keyInput = $('key');
+
+try {
+  nameInput.value = qs.get('n') || localStorage.getItem('obby_name') || '';
+  keyInput.value = localStorage.getItem('obby_key') || '';
+} catch (e) { nameInput.value = qs.get('n') || ''; }
 codeInput.value = (qs.get('sala') || '').toUpperCase();
+
+// ¿este servidor pide clave de acceso?
+fetch('/api/config').then(r => r.json()).then(c => {
+  if (c && c.keyRequired) $('keyWrap').style.display = 'block';
+}).catch(() => { });
 
 function myColor() {
   const palette = [0x67e8f9, 0xa78bfa, 0xfda4af, 0xfcd34d, 0x86efac, 0xfb923c, 0x60a5fa, 0xf472b6];
   return palette[Math.floor(Math.random() * palette.length)];
 }
 
+/* ── esperando que el anfitrión acepte ── */
+function showWaiting() {
+  $('waiting').classList.add('on');
+}
+
+function hideWaiting() {
+  $('waiting').classList.remove('on');
+  const sp = document.querySelector('#waiting .spin');
+  if (sp) sp.style.display = 'block';
+  const h = document.querySelector('#waiting h1');
+  if (h) h.textContent = 'Esperando permiso';
+}
+
+function showRejected(msg) {
+  kicked = true;
+  if (ws) { try { ws.onclose = null; ws.close(); } catch (e) { } }
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  myId = null;
+  const sp = document.querySelector('#waiting .spin');
+  if (sp) sp.style.display = 'none';
+  const h = document.querySelector('#waiting h1');
+  if (h) h.textContent = 'No te aceptaron';
+  $('waitSub').innerHTML = escapeHtml(msg || 'El anfitrión no te dejó entrar.');
+  $('waiting').classList.add('on');
+}
+
+/* ── panel del anfitrión ── */
+function setApprovals(list) {
+  approvals.clear();
+  for (const p of list) approvals.set(p.id, p);
+  renderApprovals();
+}
+
+function addApproval(p) {
+  if (!p || !p.id || approvals.has(p.id)) return;
+  approvals.set(p.id, p);
+  renderApprovals();
+  toast(`🔔 ${p.name} quiere entrar`);
+  beep(700, 0.09, 'sine', 0.05);
+}
+
+function renderApprovals() {
+  const el = $('approve');
+  if (!approvals.size) { el.classList.remove('on'); $('approveList').innerHTML = ''; return; }
+  el.classList.add('on');
+  $('approveList').innerHTML = [...approvals.values()].map(p => `
+    <div class="apRow">
+      <span class="dot" style="background:#${(p.color || 0xffffff).toString(16).padStart(6, '0')}"></span>
+      <span class="apName">${escapeHtml(p.name)}</span>
+      <button class="apYes" data-id="${escapeHtml(p.id)}" data-ok="1">ACEPTAR</button>
+      <button class="apNo" data-id="${escapeHtml(p.id)}">✕</button>
+    </div>`).join('');
+}
+
+function decide(id, accept) {
+  approvals.delete(id);
+  renderApprovals();
+  if (mode === 'ws' && ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({ t: accept ? 'accept' : 'reject', target: id }));
+  } else {
+    fetch('/api/decide', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: myId, code: roomCode, target: id, accept: !!accept }),
+    }).catch(() => { });
+  }
+  toast(accept ? '✓ Lo dejaste entrar' : '✗ Lo rechazaste');
+  beep(accept ? 640 : 260, 0.08, 'sine', 0.04);
+}
+
+$('approveList').addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  decide(btn.dataset.id, !!btn.dataset.ok);
+});
+
+$('waitCancel').onclick = () => { location.href = location.pathname; };
+
+/* ── arranca la partida (una sola vez) ── */
+function beginPlay() {
+  if (played) return;
+  played = true;
+  hideWaiting();
+  P.name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
+  P.color = P.color || myColor();
+  if (!avatar) { avatar = makeAvatar(P.color, P.name); scene.add(avatar.group); }
+  $('menu').classList.add('hide');
+  $('hud').classList.add('on');
+  $('hint').style.opacity = isTouch ? 0 : 1;
+  running = true;
+  last = performance.now();
+  updateHUD(); renderList();
+  if (!isTouch) setTimeout(() => canvas.requestPointerLock(), 120);
+  if (isTouch) initTouch();
+  beep(560, 0.09, 'sine', 0.05);
+  setTimeout(() => beep(760, 0.1, 'sine', 0.05), 90);
+  renderApprovals();
+}
+
 function startGame(withCode) {
   const name = (nameInput.value || '').trim().slice(0, 12) || 'Jugador';
+  P.name = name;
+  accessKey = (keyInput.value || '').trim();
+  try {
+    localStorage.setItem('obby_name', name);
+    localStorage.setItem('obby_key', accessKey);
+  } catch (e) { }
+
   $('err').textContent = '';
   $('create').disabled = true; $('join').disabled = true;
 
-  connect(name, withCode ? withCode : '', () => {
-    P.name = name;
-    P.color = P.color || myColor();
-    avatar = makeAvatar(P.color, name);
-    scene.add(avatar.group);
-    $('menu').classList.add('hide');
-    $('hud').classList.add('on');
-    $('hint').style.opacity = isTouch ? 0 : 1;
-    running = true;
-    last = performance.now();
-    updateHUD(); renderList();
-    if (!isTouch) setTimeout(() => canvas.requestPointerLock(), 120);
-    if (isTouch) initTouch();
-    beep(560, 0.09, 'sine', 0.05); setTimeout(() => beep(760, 0.1, 'sine', 0.05), 90);
+  connect(name, withCode ? withCode : '', accessKey, res => {
+    if (res && res.pending) showWaiting();
+    else beginPlay();
   }, msg => {
     $('err').textContent = msg;
     $('create').disabled = false; $('join').disabled = false;
@@ -1151,7 +1280,7 @@ addEventListener('resize', onResize);
 if (innerWidth / innerHeight < 1) camDist = 12.5;
 
 // hook de depuración
-window.__OBBY = { P, level, remotes, voice, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), toast };
+window.__OBBY = { P, level, remotes, voice, approvals, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), toast };
 
 // arrancamos el render (menú de fondo con nivel visible)
 camera.position.set(0, 14, -22);

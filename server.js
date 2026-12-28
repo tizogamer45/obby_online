@@ -1,30 +1,34 @@
-/* OBBY ONLINE — servidor de salas (Express + WebSocket) */
+/* OBBY ONLINE — servidor de salas (Express + WebSocket)
+ *
+ * Control de acceso:
+ *   ACCESS_CODE   → si está seteada (variable de entorno), hace falta esa clave para entrar.
+ *                   Si está vacía, el juego queda abierto para cualquiera.
+ *   Aprobación    → el primero que entra a una sala es el ANFITRIÓN y tiene que aceptar
+ *                   a cada jugador nuevo antes de que entre a jugar.
+ */
 const express = require('express');
 const http = require('http');
 const path = require('path');
-const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
+const ACCESS_CODE = String(process.env.ACCESS_CODE || '').trim();
+const MAX_PLAYERS = 16;
 
 const app = express();
 app.use(express.json({ limit: '4kb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
-app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
-app.get('/api/state/:code', (req, res) => {
-  const room = rooms.get(String(req.params.code || '').toUpperCase());
-  res.json(room ? snapshot(room) : { err: 'no existe' });
-});
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 8 * 1024 });
 
 /* ───────── salas ───────── */
-const rooms = new Map(); // code -> { players: Map<id, player>, createdAt }
+const rooms = new Map(); // code -> { players: Map<id, player>, hostId, signals: Map, createdAt }
 const COLORS = [0x67e8f9, 0xa78bfa, 0xfda4af, 0xfcd34d, 0x86efac, 0xfb923c, 0x60a5fa, 0xf472b6];
 
 function newCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin caracteres ambiguos
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let tries = 0; tries < 500; tries++) {
     let c = '';
     for (let i = 0; i < 4; i++) c += alphabet[crypto.randomInt(alphabet.length)];
@@ -36,45 +40,14 @@ function newCode() {
 function getRoom(code, create = false) {
   if (rooms.has(code)) return rooms.get(code);
   if (!create) return null;
-  const room = { players: new Map(), createdAt: Date.now() };
+  const room = { players: new Map(), hostId: null, signals: new Map(), createdAt: Date.now() };
   rooms.set(code, room);
   return room;
 }
 
-function broadcast(room, msg, exceptId) {
-  const data = JSON.stringify(msg);
-  for (const p of room.players.values()) {
-    if (p.id === exceptId) continue;
-    if (p.ws && p.ws.readyState === 1) p.ws.send(data);
-  }
-}
-
-function snapshot(room) {
-  return [...room.players.values()].map(p => ({
-    id: p.id, name: p.name, color: p.color,
-    x: p.x, y: p.y, z: p.z, r: p.r || 0,
-    prog: p.prog || 0, fin: !!p.fin, time: p.time || 0, voice: !!p.voice,
-  }));
-}
-
-// entrega un mensaje de señalización: directo si el destino tiene WebSocket, si no queda en cola
-function deliver(room, toId, msg) {
-  const target = room.players.get(toId);
-  if (!target) return;
-  if (target.ws && target.ws.readyState === 1) {
-    try { target.ws.send(JSON.stringify(msg)); return; } catch (e) { }
-  }
-  if (!room.signals) room.signals = new Map();
-  const q = room.signals.get(toId) || [];
-  if (q.length < 200) q.push(msg);
-  room.signals.set(toId, q);
-}
-
-function takeSignals(room, id) {
-  if (!room.signals) return [];
-  const q = room.signals.get(id) || [];
-  room.signals.delete(id);
-  return q;
+function keyOk(k) {
+  if (!ACCESS_CODE) return true;
+  return String(k || '').trim().toUpperCase() === ACCESS_CODE.toUpperCase();
 }
 
 function pickColor(room) {
@@ -84,153 +57,141 @@ function pickColor(room) {
 
 const cleanName = s => String(s || '').replace(/[<>&"'`\\]/g, '').trim().slice(0, 12) || 'Jugador';
 
-/* ───────── websocket ───────── */
-wss.on('connection', ws => {
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+/* ───────── envío de mensajes ───────── */
+function sendTo(room, id, msg) {
+  const p = room.players.get(id);
+  if (!p) return;
+  if (p.ws && p.ws.readyState === 1) {
+    try { p.ws.send(JSON.stringify(msg)); return; } catch (e) { }
+  }
+  // cliente HTTP: queda en cola hasta su próximo /api/sync
+  const q = room.signals.get(id) || [];
+  if (q.length < 200) q.push(msg);
+  room.signals.set(id, q);
+}
 
-  const state = { room: null, id: null };
-
-  ws.on('message', raw => {
-    let m;
-    try { m = JSON.parse(raw); } catch { return; }
-    if (!m || typeof m !== 'object') return;
-
-    /* ---- unirse / crear ---- */
-    if (m.t === 'join') {
-      if (state.room) return;
-      const name = cleanName(m.name);
-      let code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-      const creating = !code;
-      if (!code) code = newCode();
-      const room = getRoom(code, true);
-
-      if (room.players.size >= 16) {
-        ws.send(JSON.stringify({ t: 'err', msg: 'La sala está llena (16 jugadores)' }));
-        return;
-      }
-
-      const used = new Set([...room.players.values()].map(p => p.color));
-      const color = COLORS.find(c => !used.has(c)) ?? COLORS[room.players.size % COLORS.length];
-
-      const player = {
-        id: crypto.randomBytes(4).toString('hex'),
-        name, color, ws,
-        x: 0, y: 1.05, z: 0, r: 0, prog: 0, fin: false, time: 0, voice: false, t: Date.now(),
-      };
-      room.players.set(player.id, player);
-      state.room = code; state.id = player.id;
-      ws.roomCode = code; ws.playerId = player.id;
-
-      ws.send(JSON.stringify({
-        t: 'joined', id: player.id, code,
-        players: snapshot(room),
-      }));
-      broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0 } }, player.id);
-      console.log(`[${code}] + ${name} (${room.players.size} en sala)${creating ? ' [sala nueva]' : ''}`);
-      return;
+// reenvía a todos los jugadores ya aprobados (los pendientes no ven la partida)
+function broadcast(room, msg, exceptId) {
+  const data = JSON.stringify(msg);
+  for (const p of room.players.values()) {
+    if (p.id === exceptId || !p.approved) continue;
+    if (p.ws && p.ws.readyState === 1) {
+      try { p.ws.send(data); } catch (e) { }
     }
+  }
+}
 
-    const room = state.room ? rooms.get(state.room) : null;
-    const me = room && room.players.get(state.id);
-    if (!room || !me) return;
+function takeSignals(room, id) {
+  const q = room.signals.get(id) || [];
+  room.signals.delete(id);
+  return q;
+}
 
-    /* ---- posición ---- */
-    if (m.t === 'p') {
-      const nx = Number(m.x), ny = Number(m.y), nz = Number(m.z);
-      if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return;
-      me.x = nx; me.y = ny; me.z = nz; me.r = Number.isFinite(m.r) ? m.r : 0; me.t = Date.now();
-      me.prog = Number.isFinite(m.p) ? m.p : me.prog;
-      broadcast(room, {
-        t: 'p', id: me.id,
-        x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2),
-        r: Number.isFinite(m.r) ? m.r : 0,
-        p: +me.prog.toFixed(3), f: me.fin ? 1 : 0,
-      }, me.id);
-      return;
-    }
+function snapshot(room) {
+  return [...room.players.values()].filter(p => p.approved).map(p => ({
+    id: p.id, name: p.name, color: p.color,
+    x: p.x, y: p.y, z: p.z, r: p.r || 0,
+    prog: p.prog || 0, fin: !!p.fin, time: p.time || 0, voice: !!p.voice,
+  }));
+}
 
-    /* ---- entrar / salir del chat de voz ---- */
-    if (m.t === 'voice') {
-      me.voice = !!m.on;
-      me.t = Date.now();
-      broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
-      const peers = [...room.players.values()]
-        .filter(p => p.voice && p.id !== me.id)
-        .map(p => ({ id: p.id, name: p.name }));
-      ws.send(JSON.stringify({ t: 'voicePeers', peers }));
-      return;
-    }
+function pendingList(room) {
+  return [...room.players.values()].filter(p => !p.approved).map(p => ({
+    id: p.id, name: p.name, color: p.color,
+  }));
+}
 
-    /* ---- señalización WebRTC ---- */
-    if (m.t === 'sig' && m.to) {
-      deliver(room, String(m.to), { t: 'sig', from: me.id, data: m.data });
-      return;
-    }
+/* ───────── aprobación de jugadores ───────── */
+function approve(room, targetId) {
+  const t = room.players.get(targetId);
+  if (!t || t.approved) return false;
+  t.approved = true;
+  sendTo(room, t.id, { t: 'approved' });
+  broadcast(room, {
+    t: 'j', p: { id: t.id, name: t.name, color: t.color, x: 0, y: 1.05, z: 0, voice: false },
+  }, t.id);
+  console.log(`[${roomCode(room)}] ✓ aceptado ${t.name}`);
+  return true;
+}
 
-    /* ---- llegada a la meta ---- */
-    if (m.t === 'fin' && !me.fin) {
-      me.fin = true;
-      const t = Math.max(0, Math.min(36000, Number(m.time) || 0));
-      broadcast(room, { t: 'fin', id: me.id, name: me.name, time: +t.toFixed(2) });
-      console.log(`[${state.room}] 🏁 ${me.name} ${t.toFixed(2)}s`);
-      return;
-    }
-  });
+function reject(room, targetId, msg) {
+  const t = room.players.get(targetId);
+  if (!t) return false;
+  const texto = msg || 'El anfitrión no te dejó entrar';
+  if (t.ws && t.ws.readyState === 1) {
+    try { t.ws.send(JSON.stringify({ t: 'rejected', msg: texto })); } catch (e) { }
+    room.players.delete(t.id);
+    try { t.ws.close(); } catch (e) { }
+  } else {
+    // cliente HTTP: se le avisa en su próximo /api/sync y recién ahí se lo borra
+    t.rejected = texto;
+    t.t = Date.now();
+    room.signals.delete(t.id);
+  }
+  console.log(`[${roomCode(room)}] ✗ rechazado ${t.name}`);
+  return true;
+}
 
-  ws.on('close', () => {
-    const room = state.room ? rooms.get(state.room) : null;
-    if (!room) return;
-    room.players.delete(state.id);
-    broadcast(room, { t: 'l', id: state.id });
-    console.log(`[${state.room}] - ${state.id} (${room.players.size} en sala)`);
-    if (room.players.size === 0) rooms.delete(state.room);
-  });
+function roomCode(room) {
+  for (const [c, r] of rooms) if (r === room) return c;
+  return '?';
+}
+
+// si se va el anfitrión, el siguiente jugador aprobado toma el mando
+function reassignHost(room) {
+  if (room.hostId && room.players.has(room.hostId)) return;
+  const next = [...room.players.values()].find(p => p.approved);
+  room.hostId = next ? next.id : null;
+  if (next) {
+    sendTo(room, next.id, { t: 'youAreHost', pend: pendingList(room) });
+    console.log(`[${roomCode(room)}] 👑 nuevo anfitrión: ${next.name}`);
+  }
+}
+
+/* ───────── HTTP ───────── */
+app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size, locked: !!ACCESS_CODE }));
+
+app.get('/api/config', (_, res) => res.json({ keyRequired: !!ACCESS_CODE }));
+
+app.get('/api/state/:code', (req, res) => {
+  const room = rooms.get(String(req.params.code || '').toUpperCase());
+  res.json(room ? snapshot(room) : { err: 'no existe' });
 });
 
-/* limpieza de jugadores HTTP inactivos */
-setInterval(() => {
-  const now = Date.now();
-  for (const [code, room] of rooms) {
-    for (const [id, p] of room.players) {
-      if (!p.ws && now - (p.t || 0) > 8000) {
-        room.players.delete(id);
-        broadcast(room, { t: 'l', id });
-        console.log(`[${code}] - ${p.name} (timeout HTTP)`);
-      }
-    }
-    if (room.players.size === 0) rooms.delete(code);
-  }
-}, 4000);
-
-/* limpieza de conexiones muertas */
-setInterval(() => {
-  for (const ws of wss.clients) {
-    if (!ws.isAlive) { ws.terminate(); continue; }
-    ws.isAlive = false;
-    try { ws.ping(); } catch { }
-  }
-}, 30000);
-
-
-/* ───────── respaldo por HTTP (para proxies que bloquean WebSocket) ───────── */
 app.post('/api/join', (req, res) => {
   const b = req.body || {};
+  if (!keyOk(b.key)) return res.json({ err: 'Clave de acceso incorrecta' });
+
   const name = cleanName(b.name);
   let code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (!code) code = newCode();
   const room = getRoom(code, true);
-  if (room.players.size >= 16) return res.json({ err: 'La sala está llena (16 jugadores)' });
+  if (room.players.size >= MAX_PLAYERS) return res.json({ err: 'La sala está llena (16 jugadores)' });
 
+  const isFirst = room.players.size === 0;
   const player = {
     id: crypto.randomBytes(4).toString('hex'),
     name, color: pickColor(room), ws: null,
+    approved: isFirst,
     x: 0, y: 1.05, z: 0, r: 0, prog: 0, fin: false, time: 0, voice: false, t: Date.now(),
   };
   room.players.set(player.id, player);
-  broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0 } }, player.id);
-  console.log(`[${code}] + ${name} via HTTP (${room.players.size} en sala)`);
-  res.json({ id: player.id, code, color: player.color, players: snapshot(room) });
+  if (isFirst) room.hostId = player.id;
+
+  if (player.approved) {
+    broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0, voice: false } }, player.id);
+    console.log(`[${code}] + ${name} via HTTP (anfitrión, ${room.players.size} en sala)`);
+  } else {
+    if (room.hostId) sendTo(room, room.hostId, { t: 'pending', p: { id: player.id, name, color: player.color } });
+    console.log(`[${code}] … ${name} esperando aprobación`);
+  }
+
+  res.json({
+    id: player.id, code, color: player.color,
+    pending: !player.approved,
+    host: player.approved,
+    players: player.approved ? snapshot(room) : [],
+  });
 });
 
 app.post('/api/sync', (req, res) => {
@@ -238,6 +199,14 @@ app.post('/api/sync', (req, res) => {
   const room = rooms.get(String(b.code || '').toUpperCase());
   const me = room && room.players.get(b.id);
   if (!room || !me) return res.json({ gone: true });
+
+  if (me.rejected) {
+    const msg = me.rejected;
+    room.players.delete(me.id);
+    reassignHost(room);
+    if (room.players.size === 0) rooms.delete(String(b.code || '').toUpperCase());
+    return res.json({ gone: true, rejected: msg });
+  }
 
   me.t = Date.now();
   const nx = Number(b.x), ny = Number(b.y), nz = Number(b.z);
@@ -257,7 +226,24 @@ app.post('/api/sync', (req, res) => {
     me.time = Math.max(0, Math.min(36000, Number(b.time) || 0));
     broadcast(room, { t: 'fin', id: me.id, name: me.name, time: +me.time.toFixed(2) });
   }
-  res.json({ players: snapshot(room), sig: takeSignals(room, me.id) });
+
+  const out = {
+    players: snapshot(room),
+    sig: takeSignals(room, me.id),
+    pending: !me.approved,
+    host: room.hostId === me.id,
+  };
+  if (me.approved && room.hostId === me.id) out.pend = pendingList(room);
+  res.json(out);
+});
+
+app.post('/api/decide', (req, res) => {
+  const b = req.body || {};
+  const room = rooms.get(String(b.code || '').toUpperCase());
+  const me = room && room.players.get(b.id);
+  if (!room || !me || me.id !== room.hostId) return res.json({ ok: false });
+  const ok = b.accept ? approve(room, String(b.target)) : reject(room, String(b.target));
+  res.json({ ok });
 });
 
 app.post('/api/sig', (req, res) => {
@@ -266,9 +252,158 @@ app.post('/api/sig', (req, res) => {
   const me = room && room.players.get(b.id);
   if (!room || !me || !b.to) return res.json({ ok: false });
   me.t = Date.now();
-  deliver(room, String(b.to), { t: 'sig', from: me.id, data: b.data });
+  sendTo(room, String(b.to), { t: 'sig', from: me.id, data: b.data });
   res.json({ ok: true });
 });
+
+/* ───────── WebSocket ───────── */
+wss.on('connection', ws => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  const state = { room: null, id: null };
+
+  ws.on('message', raw => {
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+
+    /* ---- unirse / crear ---- */
+    if (m.t === 'join') {
+      if (state.room) return;
+      if (!keyOk(m.key)) {
+        ws.send(JSON.stringify({ t: 'err', msg: 'Clave de acceso incorrecta' }));
+        return;
+      }
+      const name = cleanName(m.name);
+      let code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      const creating = !code;
+      if (!code) code = newCode();
+      const room = getRoom(code, true);
+      if (room.players.size >= MAX_PLAYERS) {
+        ws.send(JSON.stringify({ t: 'err', msg: 'La sala está llena (16 jugadores)' }));
+        return;
+      }
+
+      const isFirst = room.players.size === 0;
+      const player = {
+        id: crypto.randomBytes(4).toString('hex'),
+        name, color: pickColor(room), ws,
+        approved: isFirst,
+        x: 0, y: 1.05, z: 0, r: 0, prog: 0, fin: false, time: 0, voice: false, t: Date.now(),
+      };
+      room.players.set(player.id, player);
+      if (isFirst) room.hostId = player.id;
+      state.room = code; state.id = player.id;
+
+      ws.send(JSON.stringify({
+        t: 'joined', id: player.id, code, color: player.color,
+        pending: !player.approved,
+        host: player.approved,
+        players: player.approved ? snapshot(room) : [],
+      }));
+
+      if (player.approved) {
+        broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0, voice: false } }, player.id);
+        console.log(`[${code}] + ${name} (anfitrión, ${room.players.size} en sala)${creating ? ' [sala nueva]' : ''}`);
+      } else {
+        if (room.hostId) sendTo(room, room.hostId, { t: 'pending', p: { id: player.id, name, color: player.color } });
+        console.log(`[${code}] … ${name} esperando aprobación`);
+      }
+      return;
+    }
+
+    const room = state.room ? rooms.get(state.room) : null;
+    const me = room && room.players.get(state.id);
+    if (!room || !me) return;
+    me.t = Date.now();
+
+    /* ---- el anfitrión acepta o rechaza ---- */
+    if (m.t === 'accept' || m.t === 'reject') {
+      if (me.id !== room.hostId) return;
+      if (m.t === 'accept') approve(room, String(m.target));
+      else reject(room, String(m.target));
+      return;
+    }
+
+    if (!me.approved) return;   // los pendientes no juegan todavía
+
+    /* ---- chat de voz ---- */
+    if (m.t === 'voice') {
+      me.voice = !!m.on;
+      broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
+      const peers = [...room.players.values()]
+        .filter(p => p.voice && p.approved && p.id !== me.id)
+        .map(p => ({ id: p.id, name: p.name }));
+      ws.send(JSON.stringify({ t: 'voicePeers', peers }));
+      return;
+    }
+
+    /* ---- señalización WebRTC ---- */
+    if (m.t === 'sig' && m.to) {
+      sendTo(room, String(m.to), { t: 'sig', from: me.id, data: m.data });
+      return;
+    }
+
+    /* ---- posición ---- */
+    if (m.t === 'p') {
+      const nx = Number(m.x), ny = Number(m.y), nz = Number(m.z);
+      if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return;
+      me.x = nx; me.y = ny; me.z = nz;
+      me.r = Number.isFinite(m.r) ? m.r : 0;
+      me.prog = Number.isFinite(m.p) ? m.p : me.prog;
+      broadcast(room, {
+        t: 'p', id: me.id,
+        x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2),
+        r: me.r, p: +me.prog.toFixed(3), f: me.fin ? 1 : 0,
+      }, me.id);
+      return;
+    }
+
+    /* ---- llegada a la meta ---- */
+    if (m.t === 'fin' && !me.fin) {
+      me.fin = true;
+      const t = Math.max(0, Math.min(36000, Number(m.time) || 0));
+      broadcast(room, { t: 'fin', id: me.id, name: me.name, time: +t.toFixed(2) });
+      console.log(`[${state.room}] 🏁 ${me.name} ${t.toFixed(2)}s`);
+      return;
+    }
+  });
+
+  ws.on('close', () => {
+    const room = state.room ? rooms.get(state.room) : null;
+    if (!room) return;
+    room.players.delete(state.id);
+    broadcast(room, { t: 'l', id: state.id });
+    reassignHost(room);
+    console.log(`[${state.room}] - ${state.id} (${room.players.size} en sala)`);
+    if (room.players.size === 0) rooms.delete(state.room);
+  });
+});
+
+/* limpieza de jugadores HTTP inactivos */
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms) {
+    for (const [id, p] of room.players) {
+      if (!p.ws && now - (p.t || 0) > 8000) {
+        room.players.delete(id);
+        broadcast(room, { t: 'l', id });
+        reassignHost(room);
+        console.log(`[${code}] - ${p.name} (timeout HTTP)`);
+      }
+    }
+    if (room.players.size === 0) rooms.delete(code);
+  }
+}, 4000);
+
+/* limpieza de conexiones muertas */
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch { }
+  }
+}, 30000);
 
 process.on('uncaughtException', err => { console.error('uncaught:', err); });
 process.on('unhandledRejection', err => { console.error('unhandled:', err); });
@@ -278,11 +413,12 @@ function start() {
   const port = process.env.PORT || PORT;
   server.listen(port, '0.0.0.0', () => {
     console.log(`OBBY ONLINE escuchando en http://0.0.0.0:${port}`);
+    if (ACCESS_CODE) console.log('🔒 Clave de acceso activada (ACCESS_CODE)');
+    else console.log('⚠️  Sin ACCESS_CODE: el juego es público. Seteá ACCESS_CODE para ponerle clave.');
   });
   return server;
 }
 
 module.exports = { app, server, start };
 
-// si se ejecuta directo (node server.js / Render / tu compu), arranca solo
 if (require.main === module) start();
