@@ -1,0 +1,16 @@
+{
+  "name": "obby-online",
+  "version": "1.0.0",
+  "description": "Juego de parkour 3D multijugador con salas por código",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "three": "^0.188.0",
+    "ws": "^8.18.3"
+  },
+  "engines": { "node": ">=18" }
+}

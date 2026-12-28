@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>OBBY ONLINE · Parkour con amigos</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1226'/%3E%3Crect x='6' y='18' width='9' height='7' rx='1.6' fill='%2367e8f9'/%3E%3Crect x='18' y='9' width='9' height='7' rx='1.6' fill='%23a78bfa'/%3E%3C/svg%3E">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0b1020;
+    font-family:ui-rounded,'Nunito',system-ui,-apple-system,'Segoe UI',sans-serif;color:#fff}
+  canvas{display:block;position:fixed;inset:0}
+
+  /* ───── MENÚ ───── */
+  #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    z-index:50;background:radial-gradient(circle at 50% 30%,#1b2a5e 0%,#0b1020 65%);
+    padding:20px;overflow-y:auto}
+  #menu.hide{display:none}
+  .card{width:100%;max-width:430px;background:rgba(17,24,48,.82);border:1px solid rgba(120,160,255,.25);
+    border-radius:22px;padding:26px 24px;backdrop-filter:blur(14px);
+    box-shadow:0 30px 70px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06)}
+  .logo{font-size:13px;letter-spacing:.42em;color:#7dd3fc;font-weight:800;text-align:center}
+  h1{font-size:38px;line-height:1;text-align:center;margin:8px 0 4px;font-weight:900;
+    background:linear-gradient(95deg,#7dd3fc,#c4b5fd 45%,#fda4af);-webkit-background-clip:text;
+    background-clip:text;-webkit-text-fill-color:transparent}
+  .sub{text-align:center;color:#93a4c8;font-size:13.5px;margin-bottom:22px;line-height:1.45}
+  label{display:block;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:#7f90b5;font-weight:800;margin:0 0 7px 3px}
+  input{width:100%;padding:14px 15px;border-radius:13px;border:1px solid rgba(120,160,255,.22);
+    background:rgba(8,12,26,.85);color:#fff;font-size:16px;font-family:inherit;font-weight:700;outline:none}
+  input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.16)}
+  input::placeholder{color:#4d5c7c;font-weight:600}
+  .gap{height:16px}
+  button{font-family:inherit;cursor:pointer;border:0;font-weight:900}
+  .btn{width:100%;padding:15px;border-radius:13px;font-size:16px;color:#06111f;
+    background:linear-gradient(100deg,#67e8f9,#a78bfa);transition:transform .12s,filter .12s;
+    box-shadow:0 8px 24px rgba(103,232,249,.22)}
+  .btn:hover{transform:translateY(-1px);filter:brightness(1.07)}
+  .btn:active{transform:translateY(1px)}
+  .btn.ghost{background:transparent;border:1.5px solid rgba(140,175,255,.35);color:#cfe0ff;
+    box-shadow:none}
+  .btn.ghost:hover{background:rgba(120,160,255,.1)}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  .row{display:flex;gap:9px}
+  .row input{text-transform:uppercase;letter-spacing:.22em;text-align:center;font-size:18px}
+  .or{display:flex;align-items:center;gap:12px;color:#4e5f83;font-size:11px;font-weight:800;
+    letter-spacing:.2em;margin:20px 0}
+  .or:before,.or:after{content:'';flex:1;height:1px;background:rgba(120,160,255,.18)}
+  .err{color:#fda4af;font-size:13px;font-weight:700;margin-top:10px;text-align:center;min-height:16px}
+  .keys{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin-top:18px;
+    font-size:11px;color:#6d7fa5;font-weight:700}
+  .keys span{background:rgba(120,160,255,.09);padding:5px 9px;border-radius:7px;
+    border:1px solid rgba(120,160,255,.13)}
+
+  /* ───── HUD ───── */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:20;opacity:0;transition:opacity .4s}
+  #hud.on{opacity:1}
+  .panel{position:absolute;background:rgba(10,15,32,.66);border:1px solid rgba(120,160,255,.2);
+    border-radius:14px;backdrop-filter:blur(10px)}
+  #roomBox{top:14px;left:14px;padding:11px 14px;display:flex;align-items:center;gap:12px;
+    pointer-events:auto}
+  #roomBox .lbl{font-size:9.5px;letter-spacing:.2em;color:#7f90b5;font-weight:800}
+  #code{font-size:23px;font-weight:900;letter-spacing:.14em;color:#7dd3fc;line-height:1}
+  #copy{padding:7px 11px;border-radius:9px;font-size:11.5px;background:rgba(103,232,249,.16);
+    color:#a5f3fc;border:1px solid rgba(103,232,249,.3);letter-spacing:.04em}
+  #copy.ok{background:rgba(74,222,128,.2);color:#86efac;border-color:rgba(74,222,128,.4)}
+
+  #stats{top:14px;right:14px;padding:11px 14px;text-align:right;min-width:118px}
+  #time{font-size:22px;font-weight:900;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  #meta{font-size:11px;color:#8ea2c9;font-weight:700;margin-top:2px}
+
+  #progWrap{position:absolute;top:14px;left:50%;transform:translateX(-50%);width:min(38vw,340px);
+    padding:9px 12px}
+  #progBar{height:7px;border-radius:5px;background:rgba(255,255,255,.1);overflow:hidden}
+  #progFill{height:100%;width:0%;border-radius:5px;
+    background:linear-gradient(90deg,#67e8f9,#a78bfa,#fda4af);transition:width .18s}
+  #progWrap .lbl{display:flex;justify-content:space-between;font-size:9.5px;letter-spacing:.16em;
+    color:#8ea2c9;font-weight:800;margin-bottom:5px}
+
+  #list{position:absolute;left:14px;top:162px;padding:9px;width:190px;max-height:34vh;
+    overflow:hidden;display:flex;flex-direction:column;gap:4px}
+  .prow{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:800;padding:3px 4px;
+    border-radius:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .prow.you{background:rgba(120,160,255,.14)}
+  .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+  .prow .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .prow .pc{font-size:10px;color:#8ea2c9;font-variant-numeric:tabular-nums}
+  .prow .fin{color:#86efac}
+
+  #toast{position:absolute;left:50%;top:22%;transform:translate(-50%,-8px);font-size:15px;
+    font-weight:900;padding:11px 20px;border-radius:12px;background:rgba(10,15,32,.85);
+    border:1px solid rgba(120,160,255,.25);opacity:0;transition:.25s;letter-spacing:.02em;
+    pointer-events:none;text-align:center}
+  #toast.on{opacity:1;transform:translate(-50%,0)}
+
+  #hint{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);font-size:12px;
+    color:#93a4c8;font-weight:800;letter-spacing:.06em;background:rgba(10,15,32,.6);
+    padding:8px 15px;border-radius:10px;border:1px solid rgba(120,160,255,.16)}
+
+  /* ───── MÓVIL ───── */
+  #touch{position:fixed;inset:0;z-index:25;display:none}
+  #touch.on{display:block}
+  #stick{position:absolute;left:26px;bottom:34px;width:126px;height:126px;border-radius:50%;
+    background:rgba(120,160,255,.1);border:2px solid rgba(140,175,255,.28);pointer-events:auto}
+  #nub{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;
+    border-radius:50%;background:rgba(200,220,255,.5);border:2px solid rgba(255,255,255,.5)}
+  #jump{position:absolute;right:26px;bottom:44px;width:96px;height:96px;border-radius:50%;
+    background:rgba(103,232,249,.22);border:2px solid rgba(103,232,249,.55);color:#e0fbff;
+    font-size:12px;font-weight:900;letter-spacing:.1em;pointer-events:auto;display:flex;
+    align-items:center;justify-content:center}
+  #jump:active{background:rgba(103,232,249,.42)}
+  #look{position:absolute;right:0;top:0;width:50%;height:70%;pointer-events:auto}
+
+
+
+  /* ───── CHAT DE VOZ ───── */
+  #voiceBox{position:absolute;left:14px;top:98px;padding:8px;display:flex;
+    align-items:center;gap:8px;pointer-events:auto;border-radius:14px}
+  #voiceJoin{padding:9px 13px;border-radius:10px;font-size:11.5px;letter-spacing:.06em;
+    background:linear-gradient(100deg,rgba(74,222,128,.22),rgba(103,232,249,.22));
+    color:#bbf7d0;border:1px solid rgba(74,222,128,.42);white-space:nowrap}
+  #voiceJoin:hover{filter:brightness(1.15)}
+  #voiceJoin.asking{opacity:.6}
+  #voiceLive{display:none;align-items:center;gap:8px}
+  #micBtn{width:36px;height:36px;border-radius:50%;font-size:15px;line-height:1;
+    background:rgba(74,222,128,.13);border:1px solid rgba(74,222,128,.38);color:#e8fff0;
+    display:flex;align-items:center;justify-content:center;flex:0 0 auto;
+    box-shadow:inset 0 0 10px rgba(74,222,128,.16)}
+  #micBtn.muted{background:rgba(248,113,113,.18);border-color:rgba(248,113,113,.5)}
+  #micBtn.ptt{box-shadow:0 0 0 3px rgba(74,222,128,.35)}
+  .vinfo{min-width:96px;line-height:1.25}
+  #voiceState{font-size:11.5px;font-weight:800;color:#dbeafe}
+  .vsub{font-size:9px;color:#7f90b5;font-weight:700;letter-spacing:.04em;margin-top:1px}
+  #voiceLeave{width:24px;height:24px;border-radius:8px;background:rgba(255,255,255,.07);
+    color:#93a4c8;font-size:12px;font-weight:900;flex:0 0 auto}
+  #voiceLeave:hover{background:rgba(248,113,113,.25);color:#fecaca}
+
+  /* indicador de voz en la lista de jugadores */
+  .prow .spk{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.14);
+    flex:0 0 auto;transition:background .15s}
+  .prow .spk.in{background:#38bdf8}
+  .prow .spk.on{background:#4ade80;box-shadow:0 0 7px #4ade80;animation:spk .5s infinite alternate}
+  @keyframes spk{from{transform:scale(1)}to{transform:scale(1.45)}}
+
+  /* ───── AJUSTES MÓVIL ───── */
+  @media (max-width:560px){
+    #roomBox{top:10px;left:10px;padding:7px 10px;gap:8px;border-radius:11px}
+    #roomBox .lbl{font-size:8px}
+    #code{font-size:17px}
+    #copy{padding:5px 8px;font-size:9.5px;border-radius:7px}
+    #stats{top:10px;right:10px;padding:7px 11px;min-width:0;border-radius:11px}
+    #time{font-size:17px}
+    #meta{font-size:9.5px}
+    #progWrap{top:58px;left:10px;transform:none;width:calc(100% - 20px);
+      padding:7px 10px;border-radius:11px}
+    #progWrap .lbl{font-size:8px;margin-bottom:4px}
+    #list{top:104px;left:10px;width:150px;padding:6px;gap:2px;border-radius:11px;
+      max-height:24vh}
+    #voiceBox{left:50%;top:auto;bottom:26px;transform:translateX(-50%);padding:7px;
+      border-radius:14px;gap:7px}
+    #voiceJoin{padding:11px 15px;font-size:11px}
+    .vinfo{display:none}
+    #micBtn{width:42px;height:42px}
+    #voiceLive{gap:6px}
+    .prow{font-size:10.5px;gap:5px}
+    .prow .pc{font-size:8.5px}
+    .dot{width:7px;height:7px}
+    #toast{font-size:13px;padding:9px 15px;top:34%}
+    #hint{display:none}
+    .card{padding:20px 18px;border-radius:18px}
+    h1{font-size:31px}
+    .sub{font-size:12.5px;margin-bottom:16px}
+    .keys{font-size:10px}
+  }
+  @media (max-height:520px) and (pointer:coarse){
+    #list{display:none}
+    #stick{width:104px;height:104px;bottom:22px;left:18px}
+    #nub{width:46px;height:46px;margin:-23px 0 0 -23px}
+    #jump{width:80px;height:80px;bottom:26px;right:18px}
+  }
+
+  /* ───── GANASTE ───── */
+  #win{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:rgba(6,10,22,.8);backdrop-filter:blur(9px);padding:20px}
+  #win.on{display:flex}
+  #win .card{text-align:center}
+  .medal{font-size:52px;line-height:1;margin-bottom:6px}
+  #winTime{font-size:44px;font-weight:900;font-variant-numeric:tabular-nums;
+    background:linear-gradient(95deg,#67e8f9,#a78bfa);-webkit-background-clip:text;
+    background-clip:text;-webkit-text-fill-color:transparent;margin:2px 0}
+  #ranking{text-align:left;margin:16px 0 18px;display:flex;flex-direction:column;gap:6px}
+  .rk{display:flex;align-items:center;gap:9px;font-size:13.5px;font-weight:800;
+    background:rgba(255,255,255,.045);padding:9px 12px;border-radius:9px}
+  .rk .pos{color:#7dd3fc;width:16px}
+  .rk .t{margin-left:auto;font-variant-numeric:tabular-nums;color:#cfe0ff}
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<!-- MENÚ -->
+<div id="menu">
+  <div class="card">
+    <div class="logo">PARKOUR MULTIJUGADOR</div>
+    <h1>OBBY ONLINE</h1>
+    <p class="sub">Saltá, esquivá y llegá a la meta antes que tus amigos.</p>
+
+    <label>Tu nombre</label>
+    <input id="name" maxlength="12" placeholder="Ej: Nico" autocomplete="off">
+    <div class="gap"></div>
+    <button class="btn" id="create">CREAR SALA</button>
+
+    <div class="or">O ENTRÁ CON UN CÓDIGO</div>
+    <div class="row">
+      <input id="joinCode" maxlength="4" placeholder="ABCD" autocomplete="off">
+      <button class="btn ghost" id="join" style="width:135px">ENTRAR</button>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="keys">
+      <span>WASD / ←↑↓→ mover</span><span>ESPACIO saltar</span><span>MOUSE mirar</span><span>🎧 Voz: V hablar · M mute</span>
+    </div>
+  </div>
+</div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="panel" id="roomBox">
+    <div>
+      <div class="lbl">SALA</div>
+      <div id="code">····</div>
+    </div>
+    <button id="copy">COPIAR LINK</button>
+  </div>
+
+  <div class="panel" id="progWrap">
+    <div class="lbl"><span>RECORRIDO</span><span id="progPct">0%</span></div>
+    <div id="progBar"><div id="progFill"></div></div>
+  </div>
+
+  <div class="panel" id="stats">
+    <div id="time">0.00</div>
+    <div id="meta">0 muertes</div>
+  </div>
+
+  <div class="panel" id="voiceBox">
+    <button id="voiceJoin">🎧 UNIRSE A VOZ</button>
+    <div id="voiceLive">
+      <button id="micBtn" title="Mute (M)">🎤</button>
+      <div class="vinfo">
+        <div id="voiceState">Mic abierto</div>
+        <div class="vsub">V = hablar · M = mute</div>
+      </div>
+      <button id="voiceLeave" title="Salir del chat de voz">✕</button>
+    </div>
+  </div>
+
+  <div class="panel" id="list"></div>
+  <div id="toast"></div>
+  <div id="hint">Click para bloquear el mouse</div>
+</div>
+
+<!-- CONTROLES TÁCTILES -->
+<div id="touch">
+  <div id="look"></div>
+  <div id="stick"><div id="nub"></div></div>
+  <div id="jump">SALTAR</div>
+</div>
+
+<!-- PANTALLA FINAL -->
+<div id="win">
+  <div class="card">
+    <div class="medal">🏆</div>
+    <h1 style="font-size:26px">¡LLEGASTE!</h1>
+    <div id="winTime">0.00</div>
+    <div class="sub" id="winSub">Tiempo total</div>
+    <div id="ranking"></div>
+    <button class="btn" id="again">VOLVER AL INICIO</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.js" } }
+</script>
+<script type="module" src="/game.js"></script>
+</body>
+</html>
