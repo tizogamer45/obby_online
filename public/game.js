@@ -296,6 +296,15 @@ function applyPlayers(list) {
   for (const id of [...remotes.keys()]) if (!seen.has(id)) removeRemote(id);
 }
 
+function ahoraSoyAnfitrion(esHost, pend) {
+  const era = myHost;
+  myHost = !!esHost;
+  if (myHost && !era) { toast('👑 Ahora sos el anfitrión'); setApprovals(pend || []); }
+  else if (!myHost && era) { toast('👑 El anfitrión volvió a la sala'); setApprovals([]); }
+  updateVoiceUI();
+  renderList();
+}
+
 function wireWs(socket) {
   socket.onmessage = ev => {
     const m = JSON.parse(ev.data);
@@ -305,7 +314,8 @@ function wireWs(socket) {
     else if (m.t === 'approved') { hideWaiting(); beginPlay(); }
     else if (m.t === 'rejected') { showRejected(m.msg); }
     else if (m.t === 'pending') { addApproval(m.p); }
-    else if (m.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(m.pend || []); updateVoiceUI(); }
+    else if (m.t === 'youAreHost') { ahoraSoyAnfitrion(true, m.pend); }
+    else if (m.t === 'hostNow') { ahoraSoyAnfitrion(!!m.host, m.pend); }
     else if (m.t === 'voice') {
       const r = remotes.get(m.id);
       if (r) r.voice = !!m.on;
@@ -422,7 +432,9 @@ function startPolling() {
         else if (sg.t === 'approved') { hideWaiting(); beginPlay(); }
         else if (sg.t === 'rejected') showRejected(sg.msg);
         else if (sg.t === 'pending') addApproval(sg.p);
-        else if (sg.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(sg.pend || []); }
+        else if (sg.t === 'youAreHost') { ahoraSoyAnfitrion(true, sg.pend); }
+        else if (sg.t === 'hostNow') { ahoraSoyAnfitrion(!!sg.host, sg.pend); }
+        else if (sg.t === 'voiceOpen') { setVozAbierta(!!sg.open, sg.motivo); }
       }
     } catch (e) {
       if (++pollFails === 6) toast('Sin conexión con el servidor');
@@ -830,7 +842,6 @@ function showWin() {
   beep(660, 0.12, 'sine', 0.06);
   setTimeout(() => beep(880, 0.16, 'sine', 0.06), 120);
   setTimeout(() => beep(1180, 0.22, 'sine', 0.05), 260);
-  if (document.pointerLockElement) document.exitPointerLock();
 }
 
 
@@ -1145,6 +1156,8 @@ addEventListener('keydown', e => {
   keys[k] = true;
   if (k === 'v' && !e.repeat && voice.on) setMuted(!voice.muted);
   if (k === 'm' && !e.repeat && voice.on) setSpeaker(!voice.spk);
+  if (k === 'q') camYaw += 0.055;                 // girar la vista con el teclado
+  if (k === 'e') camYaw -= 0.055;
   if (k === ' ' || k === 'spacebar') { P.jumpBuf = 0.13; e.preventDefault(); }
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });
@@ -1154,26 +1167,43 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
-canvas.addEventListener('click', () => { if (running && !isTouch) canvas.requestPointerLock(); });
-document.addEventListener('pointerlockchange', () => {
-  $('hint').style.opacity = document.pointerLockElement ? 0 : 1;
-});
-addEventListener('mousemove', e => {
-  if (document.pointerLockElement === canvas) {
-    camYaw -= e.movementX * 0.0026;
-    camPitch = Math.max(-0.25, Math.min(1.15, camPitch + e.movementY * 0.0021));
-  }
-});
-// arrastre con mouse sin pointer lock
+/* ── MIRA CON EL MOUSE, sin bloquear nada ──
+   Movés el mouse y la vista gira; si querés, también podés mantener apretado y arrastrar.
+   El mouse queda libre: podés tocar cualquier botón del juego cuando quieras. */
+let hintTimer = null;
+function mostrarHintMouse() {
+  const h = $('hint');
+  if (!h) return;
+  if (isTouch || !running) { h.style.display = 'none'; return; }
+  h.style.display = 'block';
+  h.style.opacity = 1;
+  h.innerHTML = 'PARA MIRAR: mantené apretado y arrastrá · también <b>Q</b> / <b>E</b> · el mouse queda libre para los botones';
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { h.style.opacity = 0; }, 6000);
+}
+function ocultarHintMouse() { const h = $('hint'); if (h) { h.style.display = 'none'; } }
+
+function moverVista(dx, dy, sens) {
+  camYaw -= dx * sens;
+  camPitch = Math.max(-0.25, Math.min(1.15, camPitch + dy * sens * 0.72));
+}
+
+// el mouse queda libre (podés tocar cualquier botón); para mirar: mantené apretado y arrastrá
 let dragging = false, lastX = 0, lastY = 0;
-canvas.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
-addEventListener('mouseup', () => dragging = false);
-addEventListener('mousemove', e => {
-  if (!dragging || document.pointerLockElement === canvas) return;
-  camYaw -= (e.clientX - lastX) * 0.006;
-  camPitch = Math.max(-0.25, Math.min(1.15, camPitch + (e.clientY - lastY) * 0.004));
-  lastX = e.clientX; lastY = e.clientY;
+canvas.addEventListener('mousedown', e => {
+  if (!running || isTouch) return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  canvas.style.cursor = 'grabbing';
 });
+addEventListener('mouseup', () => { dragging = false; canvas.style.cursor = ''; });
+addEventListener('mousemove', e => {
+  if (!dragging || isTouch) return;
+  moverVista(e.clientX - lastX, e.clientY - lastY, 0.0075);
+  lastX = e.clientX; lastY = e.clientY;
+}, { passive: true });
+// por si soltás el botón fuera de la ventana
+addEventListener('blur', () => { dragging = false; canvas.style.cursor = ''; });
+
 addEventListener('wheel', e => {
   if (!running) return;
   camDist = Math.max(6, Math.min(20, camDist + e.deltaY * 0.012));
@@ -1364,11 +1394,49 @@ function myColor() {
 }
 
 /* ── esperando que el anfitrión acepte ── */
+let esperaTimer = null;
+
+function detenerEspera() {
+  if (esperaTimer) { clearInterval(esperaTimer); esperaTimer = null; }
+}
+
+// vigila por su cuenta si el anfitrión ya me aceptó (por si se pierde el aviso)
+function vigilarEspera() {
+  detenerEspera();
+  const t0 = Date.now();
+  let intentos = 0;
+  esperaTimer = setInterval(async () => {
+    if (!myId || played) { detenerEspera(); return; }
+    try {
+      const r = await fetch('/api/state?code=' + encodeURIComponent(roomCode) + '&id=' + encodeURIComponent(myId), { cache: 'no-store' });
+      const m = await r.json();
+      if (m && m.exists === false) {
+        detenerEspera();
+        $('waitSub').innerHTML = 'La sala se cerró o cambió el código.<br>Tocá CANCELAR y volvé a entrar.';
+        return;
+      }
+      if (m && m.approved) { detenerEspera(); hideWaiting(); if (!played) beginPlay(); return; }
+    } catch (e) { }
+    const seg = Math.round((Date.now() - t0) / 1000);
+    if (seg >= 14) {
+      $('waitSub').innerHTML = 'El anfitrión todavía no te aceptó.<br>Ya le llegó el aviso 👍 — pedile que toque <b>ACEPTAR</b>.';
+    }
+    // si se cayó la conexión mientras esperábamos, reintentamos solos
+    if (seg >= 18 && !intentos && mode === 'ws' && (!ws || ws.readyState > 1)) {
+      intentos = 1;
+      try { await fallbackHttp(); } catch (e) { }
+    }
+  }, 2500);
+}
+
 function showWaiting() {
   $('waiting').classList.add('on');
+  $('waitSub').innerHTML = 'El anfitrión de la sala tiene que aceptarte.<br>Ya le avisamos 👍';
+  vigilarEspera();
 }
 
 function hideWaiting() {
+  detenerEspera();
   $('waiting').classList.remove('on');
   const sp = document.querySelector('#waiting .spin');
   if (sp) sp.style.display = 'block';
@@ -1456,7 +1524,7 @@ function beginPlay() {
   if (!avatar) { avatar = makeAvatar(P.color, P.name); scene.add(avatar.group); }
   $('menu').classList.add('hide');
   $('hud').classList.add('on');
-  $('hint').style.opacity = isTouch ? 0 : 1;
+  mostrarHintMouse();
   // recordamos la sala en la URL y en la sesión: si el celu recarga al volver, entrás solo
   try {
     sessionStorage.setItem('obby_sesion', JSON.stringify({ code: roomCode, clave: roomKeyValue, host: myHost, t: Date.now() }));
@@ -1470,7 +1538,6 @@ function beginPlay() {
   escalarHUD();
   updateHUD();
   updateVoiceUI(); renderList();
-  if (!isTouch) setTimeout(() => canvas.requestPointerLock(), 120);
   if (isTouch) initTouch();
   beep(560, 0.09, 'sine', 0.05);
   setTimeout(() => beep(760, 0.1, 'sine', 0.05), 90);
@@ -1575,6 +1642,12 @@ $('shCopy').onclick = async () => {
       document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); listo();
     } catch (e2) { prompt('Copiá y mandá esto a tus amigos:', texto); }
   }
+};
+
+$('waitRetry').onclick = () => {
+  // volver a pedir permiso: recarga y el juego re-entra solo a la misma sala
+  try { sessionStorage.setItem('obby_sesion', JSON.stringify({ code: roomCode, clave: roomKeyValue, host: myHost, t: Date.now() })); } catch (e) { }
+  location.reload();
 };
 
 $('again').onclick = () => { location.href = location.pathname; };

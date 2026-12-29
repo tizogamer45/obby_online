@@ -182,14 +182,22 @@ function roomCode(room) {
 }
 
 // si se va el anfitrión, el siguiente jugador aprobado toma el mando
-function reassignHost(room) {
-  if (room.hostId && room.players.has(room.hostId)) return;
-  const next = [...room.players.values()].find(p => p.approved);
-  room.hostId = next ? next.id : null;
-  if (next) {
-    sendTo(room, next.id, { t: 'youAreHost', pend: pendingList(room) });
-    console.log(`[${roomCode(room)}] 👑 nuevo anfitrión: ${next.name}`);
+function avisarAnfitrion(room) {
+  for (const p of room.players.values()) {
+    sendTo(room, p.id, {
+      t: 'hostNow', id: room.hostId, host: room.hostId === p.id,
+      pend: room.hostId === p.id ? pendingList(room) : [],
+    });
   }
+}
+
+function reassignHost(room) {
+  if (room.hostId && room.players.has(room.hostId)) { avisarAnfitrion(room); return; }
+  const next = [...room.players.values()].find(p => p.approved);
+  const antes = room.hostId;
+  room.hostId = next ? next.id : null;
+  avisarAnfitrion(room);
+  if (next && antes !== next.id) console.log(`[${roomCode(room)}] 👑 nuevo anfitrión: ${next.name}`);
 }
 
 /* ───────── HTTP ───────── */
@@ -246,6 +254,7 @@ app.post('/api/join', (req, res) => {
   };
   room.players.set(player.id, player);
   if (isFirst || duenio) { room.hostId = player.id; room.okNames.add(player.name); }
+  avisarAnfitrion(room);
 
   if (player.approved) {
     broadcast(room, { t: 'j', p: { id: player.id, name, color: player.color, x: 0, y: 1.05, z: 0, voice: false } }, player.id);
@@ -258,11 +267,29 @@ app.post('/api/join', (req, res) => {
   res.json({
     id: player.id, code, color: player.color,
     pending: !player.approved,
-    host: player.approved,
+    host: room.hostId === player.id,
     hasKey: !!room.key,
     roomKey: room.key,
     voiceOpen: !!room.voiceOpen,
     players: player.approved ? snapshot(room) : [],
+  });
+});
+
+/* ¿el anfitrión ya me aceptó? (lo consulta la pantalla de espera) */
+app.get('/api/state', (req, res) => {
+  res.set('cache-control', 'no-store');
+  const code = String(req.query.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  const id = String(req.query.id || '');
+  const room = rooms.get(code);
+  if (!room) return res.json({ exists: false, approved: false });
+  const p = room.players.get(id);
+  res.json({
+    exists: true,
+    inRoom: !!p,
+    approved: !!(p && p.approved),
+    host: room.hostId === id,
+    voiceOpen: !!room.voiceOpen,
+    players: room.players.size,
   });
 });
 
@@ -385,12 +412,13 @@ wss.on('connection', ws => {
       };
       room.players.set(player.id, player);
       if (isFirst || duenio) { room.hostId = player.id; room.okNames.add(player.name); }
+  avisarAnfitrion(room);
       state.room = code; state.id = player.id;
 
       ws.send(JSON.stringify({
         t: 'joined', id: player.id, code, color: player.color,
         pending: !player.approved,
-        host: player.approved,
+        host: room.hostId === player.id,
         hasKey: !!room.key,
         roomKey: room.key,
         voiceOpen: !!room.voiceOpen,
