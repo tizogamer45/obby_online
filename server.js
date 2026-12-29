@@ -58,7 +58,7 @@ function newCode() {
 function getRoom(code, create = false) {
   if (rooms.has(code)) return rooms.get(code);
   if (!create) return null;
-  const room = { players: new Map(), hostId: null, signals: new Map(), key: '', okNames: new Set(), createdAt: Date.now() };
+  const room = { players: new Map(), hostId: null, signals: new Map(), key: '', okNames: new Set(), voiceOpen: false, createdAt: Date.now() };
   rooms.set(code, room);
   return room;
 }
@@ -127,6 +127,24 @@ function pendingList(room) {
 }
 
 /* ───────── aprobación de jugadores ───────── */
+/* el anfitrión es el único que abre/cierra el chat de voz */
+function abrirVoz(room) {
+  if (room.voiceOpen) return;
+  room.voiceOpen = true;
+  broadcast(room, { t: 'voiceOpen', open: true });
+  console.log(`[${roomCode(room)}] 🎧 voz ABIERTA por el anfitrión`);
+}
+
+function cerrarVoz(room, motivo) {
+  if (!room.voiceOpen) return;
+  room.voiceOpen = false;
+  for (const p of room.players.values()) {
+    if (p.voice) { p.voice = false; broadcast(room, { t: 'voice', id: p.id, on: false, name: p.name }); }
+  }
+  broadcast(room, { t: 'voiceOpen', open: false, motivo: motivo || '' });
+  console.log(`[${roomCode(room)}] 🔇 voz CERRADA${motivo ? ' (' + motivo + ')' : ''}`);
+}
+
 function approve(room, targetId) {
   const t = room.players.get(targetId);
   if (!t || t.approved) return false;
@@ -243,6 +261,7 @@ app.post('/api/join', (req, res) => {
     host: player.approved,
     hasKey: !!room.key,
     roomKey: room.key,
+    voiceOpen: !!room.voiceOpen,
     players: player.approved ? snapshot(room) : [],
   });
 });
@@ -270,7 +289,12 @@ app.post('/api/sync', (req, res) => {
   if (Number.isFinite(Number(b.p))) me.prog = Number(b.p);
 
   if (typeof b.voice === 'boolean' && b.voice !== me.voice) {
+    if (b.voice && !room.voiceOpen && me.id !== room.hostId) {
+      me.voice = false;                                     // todavía no la abrió el anfitrión
+      return res.json({ ok: true, voiceBlocked: true });
+    }
     me.voice = b.voice;
+    if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró la voz'); }
     broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
   }
 
@@ -369,6 +393,7 @@ wss.on('connection', ws => {
         host: player.approved,
         hasKey: !!room.key,
         roomKey: room.key,
+        voiceOpen: !!room.voiceOpen,
         players: player.approved ? snapshot(room) : [],
       }));
 
@@ -399,7 +424,12 @@ wss.on('connection', ws => {
 
     /* ---- chat de voz ---- */
     if (m.t === 'voice') {
+      if (m.on && !room.voiceOpen && me.id !== room.hostId) {
+        ws.send(JSON.stringify({ t: 'voiceBlocked' }));      // falta que el anfitrión la abra
+        return;
+      }
       me.voice = !!m.on;
+      if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró la voz'); }
       broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
       const peers = [...room.players.values()]
         .filter(p => p.voice && p.approved && p.id !== me.id)
@@ -442,8 +472,10 @@ wss.on('connection', ws => {
   ws.on('close', () => {
     const room = state.room ? rooms.get(state.room) : null;
     if (!room) return;
+    const eraHost = room.hostId === state.id;
     room.players.delete(state.id);
     broadcast(room, { t: 'l', id: state.id });
+    if (eraHost) cerrarVoz(room, 'el anfitrión salió de la sala');
     reassignHost(room);
     console.log(`[${state.room}] - ${state.id} (${room.players.size} en sala)`);
     if (room.players.size === 0) rooms.delete(state.room);
@@ -456,6 +488,7 @@ setInterval(() => {
   for (const [code, room] of rooms) {
     for (const [id, p] of room.players) {
       if (!p.ws && now - (p.t || 0) > 8000) {
+        if (room.hostId === id) cerrarVoz(room, 'el anfitrión se desconectó');
         room.players.delete(id);
         broadcast(room, { t: 'l', id });
         reassignHost(room);

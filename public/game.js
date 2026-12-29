@@ -175,15 +175,25 @@ function beep(freq, dur = 0.09, type = 'square', vol = 0.05, slide = 0) {
 
 
 /* jugando: cualquier toque recupera la pantalla completa si el sistema la sacó */
-document.addEventListener('pointerdown', () => {
+function recuperarPantalla() {
   if (!played) return;
   if (document.fullscreenElement || document.webkitFullscreenElement) return;
   pantallaCompleta(true);
-}, true);
+}
+// cualquier toque/tecla vuelve a pedir pantalla completa (sin barra de direcciones)
+for (const ev of ['pointerdown', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown']) {
+  document.addEventListener(ev, recuperarPantalla, { capture: true, passive: true });
+}
+addEventListener('focus', recuperarPantalla);
 
-/* al volver de otra app, recalcular tamaño/orientación */
+/* al volver de otra app (WhatsApp, cámara, etc.): pantalla completa + tamaño */
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { setTimeout(onResize, 150); setTimeout(onResize, 500); }
+  if (document.visibilityState !== 'visible') return;
+  recuperarPantalla();
+  setTimeout(recuperarPantalla, 130);
+  setTimeout(recuperarPantalla, 420);
+  setTimeout(onResize, 150);
+  setTimeout(onResize, 500);
 });
 
 /* ══════════════════ INSTALAR COMO APP ══════════════════ */
@@ -257,6 +267,7 @@ function pantallaCompleta(conGiro) {
 /* ══════════════════ RED ══════════════════ */
 let ws = null, myId = null, roomCode = '', mode = 'ws', pollTimer = null, pollFails = 0;
 let myHost = false, accessKey = '', roomKeyValue = '', played = false, kicked = false;
+let voiceOpen = false;   // la voz la abre el anfitrión; los demás esperan
 const approvals = new Map();   // jugadores esperando que el anfitrión los acepte
 const qs = new URLSearchParams(location.search);
 let hostToken = (qs.get('h') || '').trim(), canCreate = true;
@@ -294,7 +305,7 @@ function wireWs(socket) {
     else if (m.t === 'approved') { hideWaiting(); beginPlay(); }
     else if (m.t === 'rejected') { showRejected(m.msg); }
     else if (m.t === 'pending') { addApproval(m.p); }
-    else if (m.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(m.pend || []); }
+    else if (m.t === 'youAreHost') { myHost = true; toast('👑 Ahora sos el anfitrión'); setApprovals(m.pend || []); updateVoiceUI(); }
     else if (m.t === 'voice') {
       const r = remotes.get(m.id);
       if (r) r.voice = !!m.on;
@@ -302,6 +313,10 @@ function wireWs(socket) {
         if (m.on) toast(`🎧 ${m.name} entró al chat de voz`);
         renderList(); syncVoicePeers();
       }
+    } else if (m.t === 'voiceOpen') { setVozAbierta(!!m.open, m.motivo); }
+    else if (m.t === 'voiceBlocked') {
+      updateVoiceUI();
+      toast('🔒 La voz la abre el anfitrión. Esperá a que la active.');
     } else if (m.t === 'voicePeers') {
       syncVoicePeers();
     } else if (m.t === 'sig') {
@@ -349,8 +364,9 @@ function tryWS(name, code, key, roomKey) {
       ws = socket; mode = 'ws'; myId = m.id; roomCode = m.code;
       document.getElementById('code').textContent = roomCode;
       myHost = !!m.host; P.color = m.color || P.color;
-      if (m.hasKey) $('code').textContent = roomCode + ' 🔒';
-      if (m.roomKey) { roomKeyValue = m.roomKey; const ck = $('codeKey'); if (ck && m.host) { ck.textContent = 'CLAVE ' + m.roomKey; ck.style.display = 'block'; } }
+      voiceOpen = !!m.voiceOpen;
+      $('code').textContent = roomCode;
+      if (m.roomKey) roomKeyValue = m.roomKey;
       for (const pl of m.players) addRemote(pl);
       wireWs(socket);
       resolve({ pending: !!m.pending });
@@ -368,9 +384,9 @@ async function joinHttp(name, code, key, roomKey) {
   const m = await r.json();
   if (m.err) { const e = new Error(m.err); e.fromServer = true; throw e; }
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
-  myHost = !!m.host;
-  document.getElementById('code').textContent = roomCode + (m.hasKey ? ' 🔒' : '');
-  if (m.roomKey) { roomKeyValue = m.roomKey; const ck = $('codeKey'); if (ck && m.host) { ck.textContent = 'CLAVE ' + m.roomKey; ck.style.display = 'block'; } }
+  myHost = !!m.host; voiceOpen = !!m.voiceOpen;
+  document.getElementById('code').textContent = roomCode;
+  if (m.roomKey) roomKeyValue = m.roomKey;
   applyPlayers(m.players || []);
   startPolling();
   return { pending: !!m.pending };
@@ -990,6 +1006,7 @@ function syncVoicePeers() {
 
 async function joinVoice() {
   if (voice.on) return;
+  if (!myHost && !voiceOpen) { toast('🔒 El anfitrión todavía no abrió el chat de voz'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     toast('Tu navegador no permite usar el micrófono');
     return;
@@ -1003,7 +1020,7 @@ async function joinVoice() {
     });
   } catch (e) {
     btn.classList.remove('asking');
-    btn.textContent = '🎧 UNIRSE A VOZ';
+    updateVoiceUI();
     const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
     toast(denied ? 'Permiso de micrófono denegado' : 'No pudimos abrir el micrófono');
     return;
@@ -1024,7 +1041,7 @@ async function joinVoice() {
   beep(620, 0.09, 'sine', 0.05);
 }
 
-function leaveVoice() {
+function leaveVoice(silencioso) {
   if (!voice.on) return;
   for (const id of [...voice.peers.keys()]) closePeer(id);
   if (voice.stream) voice.stream.getTracks().forEach(t => t.stop());
@@ -1033,7 +1050,7 @@ function leaveVoice() {
   sendVoiceState(false);
   updateVoiceUI();
   renderList();
-  toast('Saliste del chat de voz');
+  if (!silencioso) toast('Saliste del chat de voz');
 }
 
 function applyMicState() {
@@ -1062,16 +1079,32 @@ function setSpeaker(on) {
   toast(on ? '🔊 Escuchás a los demás' : '🔈 Silenciaste a los demás (vos seguís hablando)');
 }
 
+/* el anfitrión abre/cierra la voz para toda la sala */
+function setVozAbierta(abrir, motivo) {
+  const antes = voiceOpen;
+  voiceOpen = !!abrir;
+  if (!voiceOpen && !myHost && voice.on) {
+    leaveVoice(true);
+    toast(motivo ? '🔇 Se cerró la voz: ' + motivo : '🔇 El anfitrión cerró el chat de voz');
+  }
+  if (!antes && voiceOpen && !myHost) toast('🎧 El anfitrión abrió el chat de voz');
+  updateVoiceUI();
+}
+
 function updateVoiceUI() {
   const join = $('voiceJoin'), live = $('voiceLive');
   if (!join || !live) return;
   join.style.display = voice.on ? 'none' : 'flex';
   live.style.display = voice.on ? 'flex' : 'none';
+  const puede = myHost || voiceOpen;
+  join.classList.toggle('locked', !puede);
+  join.textContent = myHost
+    ? (voiceOpen ? '🎧 VOLVER A LA VOZ' : '🎧 ABRIR CHAT DE VOZ')
+    : (puede ? '🎧 UNIRSE AL CHAT DE VOZ' : '🔒 VOZ CERRADA');
   const mic = $('micBtn'), spk = $('spkBtn');
   if (mic) { mic.classList.toggle('off', voice.muted); mic.title = voice.muted ? 'Micrófono apagado — tocá para prender (V)' : 'Micrófono prendido — tocá para apagar (V)'; }
   if (spk) { spk.classList.toggle('off', !voice.spk); spk.title = voice.spk ? 'Escuchás a los demás — tocá para silenciarlos (M)' : 'Silenciaste a los demás — tocá para escucharlos (M)'; }
   $('voiceState').textContent = (voice.muted ? 'Mic apagado' : 'Mic prendido') + (voice.spk ? '' : ' · sin sonido');
-  join.textContent = '🎧 UNIRSE A VOZ';
 }
 
 function updateVoiceDots() {
@@ -1434,7 +1467,9 @@ function beginPlay() {
   } catch (e) { }
   running = true;
   last = performance.now();
-  updateHUD(); renderList();
+  escalarHUD();
+  updateHUD();
+  updateVoiceUI(); renderList();
   if (!isTouch) setTimeout(() => canvas.requestPointerLock(), 120);
   if (isTouch) initTouch();
   beep(560, 0.09, 'sine', 0.05);
@@ -1483,17 +1518,55 @@ codeInput.addEventListener('input', e => {
 codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click(); });
 nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') $('create').click(); });
 
-$('copy').onclick = async () => {
-  // link limpio: SOLO el código (y la clave si la sala tiene) — nunca la clave de anfitrión
+/* ── invitación: hoja con WhatsApp directo ── */
+function textoInvitacion() {
   const url = location.origin + location.pathname + '?sala=' + encodeURIComponent(roomCode)
     + (roomKeyValue ? '&clave=' + encodeURIComponent(roomKeyValue) : '');
-  const lineas = ['🎮 Obby Online — sumate a mi sala', url, 'Código: ' + roomCode];
-  if (roomKeyValue) lineas.push('🔑 Clave: ' + roomKeyValue);
-  const texto = lineas.join('\n');
-  const listo = () => {
-    $('copy').textContent = '¡COPIADO!'; $('copy').classList.add('ok');
-    setTimeout(() => { $('copy').textContent = 'COMPARTIR'; $('copy').classList.remove('ok'); }, 1800);
-  };
+  const l = ['🎮 Obby Online — sumate a mi sala', url, 'Código: ' + roomCode];
+  if (roomKeyValue) l.push('🔑 Clave: ' + roomKeyValue);
+  l.push('Abrí el link, escribí tu nombre y tocá ENTRAR.');
+  return { url, texto: l.join('\n') };
+}
+
+const hoja = $('share');
+
+function abrirHoja() {
+  const { url, texto } = textoInvitacion();
+  $('shLink').textContent = url;
+  $('shCode').textContent = roomCode || '····';
+  $('shKey').textContent = roomKeyValue || '—';
+  $('shWa').dataset.texto = texto;
+  $('shWa').href = 'whatsapp://send?text=' + encodeURIComponent(texto);
+  hoja.classList.add('on');
+  $('shCopy').textContent = 'COPIAR MENSAJE';
+  $('shCopy').classList.remove('ok');
+}
+
+function cerrarHoja() { hoja.classList.remove('on'); }
+
+$('shWa').addEventListener('click', () => {
+  const texto = $('shWa').dataset.texto || '';
+  if (!texto) return;
+  // el href ya apunta a whatsapp://send?text=... (abre la app sin cambiar de página).
+  // Si a los 1,5 s seguimos acá (no hay app de WhatsApp), abrimos WhatsApp Web.
+  let salio = false;
+  const ver = () => { if (document.visibilityState === 'hidden') salio = true; };
+  document.addEventListener('visibilitychange', ver);
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', ver);
+    if (!salio && document.visibilityState === 'visible') {
+      window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank', 'noopener');
+    }
+  }, 1500);
+});
+
+$('copy').onclick = () => abrirHoja();
+$('shClose').onclick = () => cerrarHoja();
+hoja.addEventListener('click', e => { if (e.target === hoja) cerrarHoja(); });
+
+$('shCopy').onclick = async () => {
+  const { texto } = textoInvitacion();
+  const listo = () => { $('shCopy').textContent = '¡COPIADO!'; $('shCopy').classList.add('ok'); };
   try { await navigator.clipboard.writeText(texto); listo(); }
   catch (e) {
     try {
@@ -1506,7 +1579,14 @@ $('copy').onclick = async () => {
 
 $('again').onclick = () => { location.href = location.pathname; };
 
+function escalarHUD() {
+  const w = viewW(), hh = viewH();
+  const s = Math.max(0.62, Math.min(1, Math.min(w / 900, hh / 430)));
+  document.documentElement.style.setProperty('--s', s.toFixed(3));
+}
+
 function onResize() {
+  escalarHUD();
   const a = viewW() / viewH();
   camera.aspect = a;
   camera.fov = a < 1 ? 78 : 64;
@@ -1520,7 +1600,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => onRes
 if (viewW() / viewH() < 1) camDist = 12.5;
 
 // hook de depuración
-window.__OBBY = { P, level, remotes, voice, approvals, progress, mode: () => mode, cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
+window.__OBBY = { P, level, remotes, voice, approvals, progress, vozAbierta: () => voiceOpen, modo: () => mode, mode: () => mode, cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
 
 // arrancamos el render (menú de fondo con nivel visible)
 camera.position.set(0, 14, -22);
