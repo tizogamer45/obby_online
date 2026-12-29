@@ -326,7 +326,7 @@ function wireWs(socket) {
     } else if (m.t === 'voiceOpen') { setVozAbierta(!!m.open, m.motivo); }
     else if (m.t === 'voiceBlocked') {
       updateVoiceUI();
-      toast('🔒 La voz la abre el anfitrión. Esperá a que la active.');
+      toast('🔒 El chat de voz lo abre el anfitrión. Esperá a que lo active.');
     } else if (m.t === 'voicePeers') {
       syncVoicePeers();
     } else if (m.t === 'sig') {
@@ -374,7 +374,7 @@ function tryWS(name, code, key, roomKey) {
       ws = socket; mode = 'ws'; myId = m.id; roomCode = m.code;
       document.getElementById('code').textContent = roomCode;
       myHost = !!m.host; P.color = m.color || P.color;
-      voiceOpen = !!m.voiceOpen;
+      voiceOpen = !!m.voiceOpen; voice.on = false;
       $('code').textContent = roomCode;
       if (m.roomKey) roomKeyValue = m.roomKey;
       for (const pl of m.players) addRemote(pl);
@@ -394,7 +394,7 @@ async function joinHttp(name, code, key, roomKey) {
   const m = await r.json();
   if (m.err) { const e = new Error(m.err); e.fromServer = true; throw e; }
   mode = 'http'; myId = m.id; roomCode = m.code; P.color = m.color;
-  myHost = !!m.host; voiceOpen = !!m.voiceOpen;
+  myHost = !!m.host; voiceOpen = !!m.voiceOpen; voice.on = false;
   document.getElementById('code').textContent = roomCode;
   if (m.roomKey) roomKeyValue = m.roomKey;
   applyPlayers(m.players || []);
@@ -952,7 +952,7 @@ function createPeer(id, initiator) {
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') {
       const r = remotes.get(id);
-      toast(`🎧 No se pudo conectar la voz con ${r ? r.name : 'un jugador'}`);
+      toast(`🎧 No se pudo conectar el chat de voz con ${r ? r.name : 'un jugador'}`);
     }
   };
 
@@ -1031,31 +1031,41 @@ async function joinVoice() {
   const btn = $('voiceJoin');
   btn.classList.add('asking');
   btn.textContent = 'CONECTANDO...';
-  // 1º intento: con las mejoras de sonido. 2º: micrófono simple. 3º: sin micrófono (solo escuchar).
+  toast('🎧 Conectando al chat de voz…');
+
+  // pedimos el micrófono, pero sin quedarnos colgados: si en 6 s no responde, entramos igual
+  const pedirMic = async () => {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e1) { try { return await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e2) { return null; } }
+  };
+  let stream = null;
   try {
-    voice.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-  } catch (e1) {
-    try { voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e2) { voice.stream = null; }
+    stream = await Promise.race([
+      pedirMic(),
+      new Promise(r => setTimeout(() => r(null), 6000)),
+    ]);
+  } catch (e) { stream = null; }
+
+  try {
+    voice.stream = stream || null;
+    voice.on = true;
+    voice.muted = !voice.stream;
+    try { voice.spk = localStorage.getItem('obby_spk') !== '0'; } catch (e) { voice.spk = true; }
+    try { audioCtx(); } catch (e) { }
+    voice.localAnalyser = voice.stream ? makeAnalyser(voice.stream) : null;
+    if (voice.stream) voice.stream.getAudioTracks().forEach(t => { t.enabled = true; });
+    sendVoiceState(true);
+    applySpeaker();
+  } catch (e) {
+    console.warn('voz', e);
   }
-  voice.on = true;
-  voice.muted = !voice.stream;              // sin micrófono queda apagado, pero igual entra
   btn.classList.remove('asking');
-  try { voice.spk = localStorage.getItem('obby_spk') !== '0'; } catch (e) { voice.spk = true; }
-  try { audioCtx(); } catch (e) { }
-  voice.localAnalyser = voice.stream ? makeAnalyser(voice.stream) : null;
-  if (voice.stream) voice.stream.getAudioTracks().forEach(t => { t.enabled = true; });
-  sendVoiceState(true);
-  applySpeaker();
   updateVoiceUI();
-  syncVoicePeers();
-  renderList();
+  try { syncVoicePeers(); renderList(); } catch (e) { }
+  if (!voice.on) { toast('No se pudo abrir el chat de voz, probá de nuevo'); return; }
   toast(voice.stream
-    ? '🎧 Estás en voz · usá auriculares para evitar eco'
-    : '🎧 Entraste a la voz sin micrófono: escuchás a los demás');
-  beep(620, 0.09, 'sine', 0.05);
+    ? '🟢 CHAT DE VOZ ACTIVO · usá auriculares para evitar eco'
+    : '🟢 CHAT DE VOZ ACTIVO · sin micrófono, solo escuchás');
 }
 
 function leaveVoice(silencioso) {
@@ -1077,7 +1087,7 @@ function applyMicState() {
 
 /* micrófono propio: V o el botón del mic */
 function setMuted(m) {
-  if (!voice.stream && !m) { toast('No hay micrófono disponible: estás escuchando'); return; }
+  if (!voice.stream && !m) { toast('No hay micrófono: estás escuchando el chat de voz'); return; }
   voice.muted = m;
   applyMicState();
   updateVoiceUI();
@@ -1103,7 +1113,7 @@ function setVozAbierta(abrir, motivo) {
   voiceOpen = !!abrir;
   if (!voiceOpen && !myHost && voice.on) {
     leaveVoice(true);
-    toast(motivo ? '🔇 Se cerró la voz: ' + motivo : '🔇 El anfitrión cerró el chat de voz');
+    toast(motivo ? '🔇 Se cerró el chat de voz: ' + motivo : '🔇 El anfitrión cerró el chat de voz');
   }
   if (!antes && voiceOpen && !myHost) toast('🎧 El anfitrión abrió el chat de voz');
   updateVoiceUI();
@@ -1117,12 +1127,21 @@ function updateVoiceUI() {
   const puede = myHost || voiceOpen;
   join.classList.toggle('locked', !puede);
   join.textContent = myHost
-    ? (voiceOpen ? '🎧 VOLVER A LA VOZ' : '🎧 ABRIR CHAT DE VOZ')
-    : (puede ? '🎧 UNIRSE AL CHAT DE VOZ' : '🔒 VOZ CERRADA');
+    ? (voiceOpen ? '🎧 ENTRAR AL CHAT DE VOZ' : '🎧 ABRIR CHAT DE VOZ')
+    : (puede ? '🎧 UNIRSE AL CHAT DE VOZ' : '🔒 CHAT DE VOZ CERRADO');
   const mic = $('micBtn'), spk = $('spkBtn');
   if (mic) { mic.classList.toggle('off', voice.muted); mic.title = voice.muted ? 'Micrófono apagado — tocá para prender (V)' : 'Micrófono prendido — tocá para apagar (V)'; }
   if (spk) { spk.classList.toggle('off', !voice.spk); spk.title = voice.spk ? 'Escuchás a los demás — tocá para silenciarlos (M)' : 'Silenciaste a los demás — tocá para escucharlos (M)'; }
   $('voiceState').textContent = (voice.muted ? 'Mic apagado' : 'Mic prendido') + (voice.spk ? '' : ' · sin sonido');
+  const badge = $('voiceBadge');
+  if (badge) {
+    let txt = 'CHAT DE VOZ ACTIVO';
+    if (!voice.stream) txt += ' · SOLO ESCUCHÁS';
+    else if (voice.muted) txt += ' · MIC APAGADO';
+    if (!voice.spk) txt += ' · SIN SONIDO';
+    badge.className = (!voice.stream ? 'sinmic' : '') + (!voice.spk ? ' mudo' : '');
+    badge.innerHTML = '<span class="bdot"></span>' + txt;
+  }
 }
 
 function updateVoiceDots() {
@@ -1382,7 +1401,9 @@ function usarConfig(c) {
   try { ses = JSON.parse(sessionStorage.getItem('obby_sesion') || 'null'); } catch (e) { }
   const salaURL = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (!ses || !ses.code) return;
-  if (salaURL && salaURL !== ses.code) return;           // me mandaron a OTRA sala: mando el link
+  // solo vuelvo sola a la sala si el link me trae a ESA sala (o si recargué estando adentro);
+  // así, cuando entrás al menú o a crear una sala nueva, siempre ves el menú.
+  if (salaURL !== ses.code) return;
   if (Date.now() - (ses.t || 0) > 3 * 60 * 60 * 1000) return;
   const nombre = (localStorage.getItem('obby_name') || '').trim();
   if (!nombre) return;
@@ -1692,6 +1713,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => onRes
 if (viewW() / viewH() < 1) camDist = 12.5;
 
 // hook de depuración
+try { updateVoiceUI(); } catch (e) { }
 window.__OBBY = { P, level, remotes, voice, approvals, progress, vozAbierta: () => voiceOpen, modo: () => mode, touch, rotada: () => areaRotada(), aJuego: (dx, dy) => aEspacioJuego(dx, dy), cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
 
 // arrancamos el render (menú de fondo con nivel visible)

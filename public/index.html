@@ -77,7 +77,7 @@
     letter-spacing:.14em;color:#3f4c6b;font-weight:800;pointer-events:none;z-index:60}
 
   /* ───── HUD ───── */
-  #hud{position:fixed;inset:0;pointer-events:none;z-index:20;opacity:0;transition:opacity .4s;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:30;opacity:0;transition:opacity .4s;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
   #hud.on{opacity:1}
   .panel{position:absolute;background:rgba(10,15,32,.66);border:1px solid rgba(120,160,255,.2);
     border-radius:14px;backdrop-filter:blur(10px)}
@@ -106,7 +106,7 @@
   #progWrap .lbl{display:flex;justify-content:space-between;font-size:calc(9.5px*var(--s));
     letter-spacing:.16em;color:#8ea2c9;font-weight:800;margin-bottom:calc(5px*var(--s))}
 
-  #list{position:absolute;left:calc(14px*var(--s));top:calc(162px*var(--s));
+  #list{position:absolute;left:calc(14px*var(--s));top:calc(200px*var(--s));
     padding:calc(9px*var(--s));width:calc(190px*var(--s));max-height:36vh;overflow:hidden;
     display:flex;flex-direction:column;gap:calc(4px*var(--s));border-radius:calc(14px*var(--s))}
   .prow{display:flex;align-items:center;gap:calc(7px*var(--s));font-size:calc(12px*var(--s));
@@ -186,7 +186,19 @@
   #voiceJoin.locked{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.16);
     color:#8ea2c9;cursor:default;white-space:nowrap}
   #voiceJoin.asking{opacity:.6}
-  #voiceLive{display:none;align-items:center;gap:calc(8px*var(--s))}
+  #voiceLive{display:none;flex-direction:column;align-items:stretch;gap:calc(7px*var(--s))}
+  .vrow{display:flex;align-items:center;gap:calc(8px*var(--s))}
+  #voiceBadge{display:flex;align-items:center;gap:calc(6px*var(--s));
+    font-size:calc(10px*var(--s));letter-spacing:.14em;font-weight:900;color:#86efac;
+    background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.4);
+    border-radius:calc(8px*var(--s));padding:calc(5px*var(--s)) calc(9px*var(--s));
+    white-space:nowrap;justify-content:center}
+  #voiceBadge.sinmic{color:#fcd34d;background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.38)}
+  #voiceBadge.mudo{color:#fca5a5;background:rgba(248,113,113,.13);border-color:rgba(248,113,113,.38)}
+  #voiceBadge .bdot{width:calc(7px*var(--s));height:calc(7px*var(--s));border-radius:50%;
+    background:#4ade80;box-shadow:0 0 7px #4ade80;animation:spk .9s infinite alternate;flex:0 0 auto}
+  #voiceBadge.sinmic .bdot{background:#fcd34d;box-shadow:0 0 7px #fcd34d}
+  #voiceBadge.mudo .bdot{background:#f87171;box-shadow:0 0 7px #f87171}
   .vbtn{width:calc(38px*var(--s));height:calc(38px*var(--s));border-radius:50%;position:relative;flex:0 0 auto;
     background:rgba(74,222,128,.13);border:1px solid rgba(74,222,128,.38);color:#e8fff0;
     display:flex;align-items:center;justify-content:center;
@@ -293,7 +305,7 @@
 </style>
 </head>
 <body>
-<div id="ver">v19</div>
+<div id="ver">v22</div>
 <div id="app">
 
 <canvas id="c"></canvas>
@@ -344,7 +356,7 @@
     <button id="installBtn" class="btn ghost" style="display:none;margin-top:14px;width:100%">📲 INSTALAR EN EL CELU</button>
     <div id="installHint" style="display:none;font-size:11.5px;font-weight:700;color:#9fb3d6;line-height:1.6;text-align:center;margin-top:10px;padding:10px 12px;border:1px dashed rgba(120,160,255,.3);border-radius:12px"></div>
     <div class="keys">
-      <span>WASD / ←↑↓→ mover</span><span>ESPACIO saltar</span><span>MOUSE mirar</span><span>🎧 Voz: V hablar · M mute</span>
+      <span>WASD / ←↑↓→ mover</span><span>ESPACIO saltar</span><span>MOUSE arrastrar para mirar</span><span>🎧 CHAT DE VOZ: V mic · M sonido</span>
     </div>
   </div>
 </div>
@@ -386,8 +398,10 @@
   </div>
 
   <div class="panel" id="voiceBox">
-    <button id="voiceJoin">🎧 UNIRSE AL CHAT DE VOZ</button>
+    <button id="voiceJoin">🔒 CHAT DE VOZ CERRADO</button>
     <div id="voiceLive">
+      <div id="voiceBadge"><span class="bdot"></span>CHAT DE VOZ ACTIVO</div>
+      <div class="vrow">
       <button id="micBtn" class="vbtn" title="Micrófono: prender / apagar (V)" aria-label="Micrófono">
         <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>
         <span class="slash"></span>
@@ -397,10 +411,11 @@
         <span class="slash"></span>
       </button>
       <div class="vinfo">
-        <div id="voiceState">Mic abierto</div>
+        <div id="voiceState">Chat de voz activo</div>
         <div class="vsub">V = mic · M = sonido</div>
       </div>
       <button id="voiceLeave" title="Salir del chat de voz">✕</button>
+      </div>
     </div>
   </div>
 
@@ -462,6 +477,6 @@
 <script type="importmap">
 { "imports": { "three": "/vendor/three.module.js" } }
 </script>
-<script type="module" src="/game.js?v=19"></script>
+<script type="module" src="/game.js?v=22"></script>
 </body>
 </html>

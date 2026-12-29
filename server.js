@@ -132,7 +132,7 @@ function abrirVoz(room) {
   if (room.voiceOpen) return;
   room.voiceOpen = true;
   broadcast(room, { t: 'voiceOpen', open: true });
-  console.log(`[${roomCode(room)}] 🎧 voz ABIERTA por el anfitrión`);
+  console.log(`[${roomCode(room)}] 🎧 chat de voz ABIERTO por el anfitrión`);
 }
 
 function cerrarVoz(room, motivo) {
@@ -321,7 +321,7 @@ app.post('/api/sync', (req, res) => {
       return res.json({ ok: true, voiceBlocked: true });
     }
     me.voice = b.voice;
-    if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró la voz'); }
+    if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró el chat de voz'); }
     broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
   }
 
@@ -457,7 +457,7 @@ wss.on('connection', ws => {
         return;
       }
       me.voice = !!m.on;
-      if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró la voz'); }
+      if (me.id === room.hostId) { if (me.voice) abrirVoz(room); else cerrarVoz(room, 'el anfitrión cerró el chat de voz'); }
       broadcast(room, { t: 'voice', id: me.id, on: me.voice, name: me.name });
       const peers = [...room.players.values()]
         .filter(p => p.voice && p.approved && p.id !== me.id)
