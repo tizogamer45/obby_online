@@ -512,6 +512,16 @@ const solidAt = (px, py, pz, b) =>
   Math.abs(py - b.cy) < b.hy + PH.hy &&
   Math.abs(pz - b.cz) < b.hz + PH.hz;
 
+// el área de juego va rotada 90° en el celu parado: hay que girar lo que hace el dedo
+function areaRotada() {
+  const app = document.getElementById('app');
+  return !!(app && app.classList.contains('playing') &&
+    matchMedia('(orientation:portrait) and (pointer:coarse)').matches);
+}
+function aEspacioJuego(dx, dy) {
+  return areaRotada() ? { x: dy, y: -dx } : { x: dx, y: dy };
+}
+
 function wishDir() {
   let ix = 0, iz = 0;
   if (keys['w'] || keys['arrowup']) iz += 1;
@@ -1018,37 +1028,33 @@ function syncVoicePeers() {
 async function joinVoice() {
   if (voice.on) return;
   if (!myHost && !voiceOpen) { toast('🔒 El anfitrión todavía no abrió el chat de voz'); return; }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    toast('Tu navegador no permite usar el micrófono');
-    return;
-  }
   const btn = $('voiceJoin');
   btn.classList.add('asking');
-  btn.textContent = 'PEDIDO DE MICRÓFONO...';
+  btn.textContent = 'CONECTANDO...';
+  // 1º intento: con las mejoras de sonido. 2º: micrófono simple. 3º: sin micrófono (solo escuchar).
   try {
     voice.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-  } catch (e) {
-    btn.classList.remove('asking');
-    updateVoiceUI();
-    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-    toast(denied ? 'Permiso de micrófono denegado' : 'No pudimos abrir el micrófono');
-    return;
+  } catch (e1) {
+    try { voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e2) { voice.stream = null; }
   }
   voice.on = true;
-  voice.muted = false;
-  try { voice.spk = localStorage.getItem('obby_spk') !== '0'; } catch (e) { voice.spk = true; }
-  audioCtx();
-  voice.localAnalyser = makeAnalyser(voice.stream);
-  voice.stream.getAudioTracks().forEach(t => { t.enabled = true; });
+  voice.muted = !voice.stream;              // sin micrófono queda apagado, pero igual entra
   btn.classList.remove('asking');
+  try { voice.spk = localStorage.getItem('obby_spk') !== '0'; } catch (e) { voice.spk = true; }
+  try { audioCtx(); } catch (e) { }
+  voice.localAnalyser = voice.stream ? makeAnalyser(voice.stream) : null;
+  if (voice.stream) voice.stream.getAudioTracks().forEach(t => { t.enabled = true; });
   sendVoiceState(true);
   applySpeaker();
   updateVoiceUI();
   syncVoicePeers();
   renderList();
-  toast('🎧 Estás en voz · usá auriculares para evitar eco');
+  toast(voice.stream
+    ? '🎧 Estás en voz · usá auriculares para evitar eco'
+    : '🎧 Entraste a la voz sin micrófono: escuchás a los demás');
   beep(620, 0.09, 'sine', 0.05);
 }
 
@@ -1071,6 +1077,7 @@ function applyMicState() {
 
 /* micrófono propio: V o el botón del mic */
 function setMuted(m) {
+  if (!voice.stream && !m) { toast('No hay micrófono disponible: estás escuchando'); return; }
   voice.muted = m;
   applyMicState();
   updateVoiceUI();
@@ -1235,9 +1242,10 @@ function initTouch() {
     let dx = t.clientX - cx0, dy = t.clientY - cy0;
     const d = Math.hypot(dx, dy);
     if (d > R) { dx = dx / d * R; dy = dy / d * R; }
-    nub.style.transform = `translate(${dx}px,${dy}px)`;
-    touch.x = dx / R;
-    touch.y = -dy / R;
+    const j = aEspacioJuego(dx, dy);              // lo que el dedo marca, en el sentido del juego
+    nub.style.transform = `translate(${j.x}px,${j.y}px)`;
+    touch.x = j.x / R;
+    touch.y = -j.y / R;
   };
   const end = () => {
     touch.active = false; touch.x = touch.y = 0;
@@ -1259,8 +1267,9 @@ function initTouch() {
   look.addEventListener('touchmove', e => {
     for (const t of e.changedTouches) {
       if (t.identifier !== lid) continue;
-      camYaw -= (t.clientX - lx) * 0.008;
-      camPitch = Math.max(-0.25, Math.min(1.15, camPitch + (t.clientY - ly) * 0.006));
+      const j = aEspacioJuego(t.clientX - lx, t.clientY - ly);
+      camYaw -= j.x * 0.008;
+      camPitch = Math.max(-0.25, Math.min(1.15, camPitch + j.y * 0.006));
       lx = t.clientX; ly = t.clientY;
     }
   }, { passive: true });
@@ -1652,7 +1661,17 @@ $('waitRetry').onclick = () => {
 
 $('again').onclick = () => { location.href = location.pathname; };
 
+function ajustarAreaRotada() {
+  const vv = window.visualViewport;
+  const vw = Math.round((vv && vv.width) || innerWidth);
+  const vh = Math.round((vv && vv.height) || innerHeight);
+  const r = document.documentElement.style;
+  r.setProperty('--pw', vh + 'px');   // el alto visible pasa a ser el ancho del área girada
+  r.setProperty('--ph', vw + 'px');
+}
+
 function escalarHUD() {
+  ajustarAreaRotada();
   const w = viewW(), hh = viewH();
   const s = Math.max(0.62, Math.min(1, Math.min(w / 900, hh / 430)));
   document.documentElement.style.setProperty('--s', s.toFixed(3));
@@ -1673,7 +1692,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => onRes
 if (viewW() / viewH() < 1) camDist = 12.5;
 
 // hook de depuración
-window.__OBBY = { P, level, remotes, voice, approvals, progress, vozAbierta: () => voiceOpen, modo: () => mode, mode: () => mode, cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
+window.__OBBY = { P, level, remotes, voice, approvals, progress, vozAbierta: () => voiceOpen, modo: () => mode, touch, rotada: () => areaRotada(), aJuego: (dx, dy) => aEspacioJuego(dx, dy), cam: () => ({ camYaw, camPitch }), setYaw: v => { camYaw = v; }, toast };
 
 // arrancamos el render (menú de fondo con nivel visible)
 camera.position.set(0, 14, -22);

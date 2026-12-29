@@ -23,7 +23,7 @@
   @media (orientation:portrait) and (pointer:coarse){
     #app.playing{
       top:50%;left:50%;
-      width:100vh;height:100vw;
+      width:var(--pw,100vh);height:var(--ph,100vw);
       transform:translate(-50%,-50%) rotate(90deg);
       transform-origin:center center;
     }
@@ -73,6 +73,8 @@
     font-size:11px;color:#6d7fa5;font-weight:700}
   .keys span{background:rgba(120,160,255,.09);padding:5px 9px;border-radius:7px;
     border:1px solid rgba(120,160,255,.13)}
+  #ver{position:fixed;left:0;right:0;bottom:4px;text-align:center;font-size:9.5px;
+    letter-spacing:.14em;color:#3f4c6b;font-weight:800;pointer-events:none;z-index:60}
 
   /* ───── HUD ───── */
   #hud{position:fixed;inset:0;pointer-events:none;z-index:20;opacity:0;transition:opacity .4s;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
@@ -291,6 +293,7 @@
 </style>
 </head>
 <body>
+<div id="ver">v19</div>
 <div id="app">
 
 <canvas id="c"></canvas>
@@ -459,6 +462,6 @@
 <script type="importmap">
 { "imports": { "three": "/vendor/three.module.js" } }
 </script>
-<script type="module" src="/game.js?v=17"></script>
+<script type="module" src="/game.js?v=19"></script>
 </body>
 </html>
